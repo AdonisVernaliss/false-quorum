@@ -1,0 +1,147 @@
+import {
+  roomCreateSchema,
+  roomJoinSchema,
+  roomReadySchema,
+  roomStartSchema,
+} from "@false-quorum/protocol";
+import express, { type Express, type Request } from "express";
+import { resolve } from "node:path";
+
+import type { FalseQuorumStore, RoomRecord } from "../domain/store.js";
+import type { RoomService } from "../services/room-service.js";
+import type { SessionService } from "../services/session-service.js";
+import {
+  exactOrigin,
+  httpErrorHandler,
+  parseCookie,
+  securityHeaders,
+  SESSION_COOKIE_NAME,
+  rateLimit,
+  setSessionCookie,
+} from "./security.js";
+
+export interface CreateAppDependencies {
+  readonly allowedOrigins: readonly string[];
+  readonly rooms: RoomService;
+  readonly sessions: SessionService;
+  readonly store: FalseQuorumStore;
+  readonly onGameStarted?: (gameId: string) => Promise<void>;
+  readonly readiness?: () => Promise<boolean>;
+  readonly webDirectory?: string;
+}
+
+function publicRoom(room: RoomRecord) {
+  return {
+    roomId: room.roomId,
+    code: room.code,
+    hostPlayerId: room.hostPlayerId,
+    status: room.status,
+    gameId: room.gameId,
+    members: room.members,
+  };
+}
+
+function requireToken(request: Request): string {
+  const token = parseCookie(request, SESSION_COOKIE_NAME);
+  if (token === null) throw new Error("UNAUTHORIZED");
+  return token;
+}
+
+export function createApp(dependencies: CreateAppDependencies): Express {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(securityHeaders());
+  app.use(exactOrigin(dependencies.allowedOrigins));
+  app.use(express.json({ limit: "16kb", strict: true }));
+  const roomAttemptLimit = rateLimit({ maxAttempts: 20, windowMs: 60_000 });
+
+  app.get("/health", (_request, response) => {
+    response.json({ status: "ok" });
+  });
+  app.get("/ready", async (_request, response) => {
+    const ready = (await dependencies.readiness?.()) ?? true;
+    response.status(ready ? 200 : 503).json({ status: ready ? "ready" : "unavailable" });
+  });
+
+  app.post("/api/rooms", roomAttemptLimit, async (request, response) => {
+    const input = roomCreateSchema.parse(request.body);
+    const access = await dependencies.rooms.createRoom(
+      input.password === undefined
+        ? { displayName: input.displayName }
+        : { displayName: input.displayName, password: input.password },
+    );
+    setSessionCookie(response, access.sessionToken);
+    response.status(201).json({ protocolVersion: 1, room: publicRoom(access.room) });
+  });
+
+  app.post("/api/rooms/join", roomAttemptLimit, async (request, response) => {
+    const input = roomJoinSchema.parse(request.body);
+    const access = await dependencies.rooms.joinRoom(
+      input.password === undefined
+        ? { roomCode: input.roomCode, displayName: input.displayName }
+        : {
+            roomCode: input.roomCode,
+            displayName: input.displayName,
+            password: input.password,
+          },
+    );
+    setSessionCookie(response, access.sessionToken);
+    response.json({ protocolVersion: 1, room: publicRoom(access.room) });
+  });
+
+  app.post("/api/rooms/:code/ready", async (request, response) => {
+    const input = roomReadySchema.parse(request.body);
+    const token = requireToken(request);
+    const session = await dependencies.sessions.resumeSession(token);
+    const room = await dependencies.store.getRoomById(session.roomId);
+    if (room === null || room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
+    const updated = await dependencies.rooms.setReady(token, input.ready);
+    response.json({ protocolVersion: 1, room: publicRoom(updated) });
+  });
+
+  app.post("/api/rooms/:code/fill", async (request, response) => {
+    roomStartSchema.parse(request.body);
+    const token = requireToken(request);
+    const updated = await dependencies.rooms.fillOneBotSeat(token);
+    if (updated.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
+    response.json({ protocolVersion: 1, room: publicRoom(updated) });
+  });
+
+  app.post("/api/rooms/:code/start", async (request, response) => {
+    roomStartSchema.parse(request.body);
+    const token = requireToken(request);
+    const started = await dependencies.rooms.startGame(token);
+    if (started.room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
+    await dependencies.onGameStarted?.(started.game.gameId);
+    response.json({
+      protocolVersion: 1,
+      room: publicRoom(started.room),
+      gameId: started.game.gameId,
+    });
+  });
+
+  app.get("/api/session", async (request, response) => {
+    const session = await dependencies.sessions.resumeSession(requireToken(request));
+    const room = await dependencies.store.getRoomById(session.roomId);
+    if (room === null) throw new Error("ROOM_UNAVAILABLE");
+    response.json({
+      protocolVersion: 1,
+      playerId: session.playerId,
+      room: publicRoom(room),
+    });
+  });
+
+  if (dependencies.webDirectory !== undefined) {
+    app.use(express.static(dependencies.webDirectory, { index: false, maxAge: "1h" }));
+    app.use((request, response, next) => {
+      if (request.method === "GET" && !request.path.startsWith("/api/")) {
+        response.sendFile(resolve(dependencies.webDirectory as string, "index.html"));
+        return;
+      }
+      next();
+    });
+  }
+
+  app.use(httpErrorHandler);
+  return app;
+}

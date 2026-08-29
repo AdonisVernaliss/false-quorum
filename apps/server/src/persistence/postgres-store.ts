@@ -1,6 +1,7 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
 
 import type {
+  ChatMessageRecord,
   FalseQuorumStore,
   GameCommandMutation,
   GameRecord,
@@ -192,6 +193,16 @@ export class PostgresStore implements FalseQuorumStore {
       state: row.current_snapshot,
       events: eventResult.rows.map((eventRow) => eventRow.event),
     };
+  }
+
+  async saveChatMessage(message: ChatMessageRecord): Promise<boolean> {
+    const result = await this.pool.query(
+      `INSERT INTO chat_messages (message_id, game_id, player_id, body, created_at)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (message_id) DO NOTHING`,
+      [message.messageId, message.gameId, message.playerId, message.body, message.createdAt],
+    );
+    return result.rowCount === 1;
   }
 
   async processGameCommand(

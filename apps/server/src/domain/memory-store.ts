@@ -1,4 +1,5 @@
 import type {
+  ChatMessageRecord,
   FalseQuorumStore,
   GameCommandMutation,
   GameRecord,
@@ -17,6 +18,7 @@ export interface MemoryStore extends FalseQuorumStore {
     readonly sessions: readonly SessionRecord[];
     readonly games: readonly GameRecord[];
     readonly commands: readonly StoredCommandResult[];
+    readonly chatMessages: readonly ChatMessageRecord[];
   };
 }
 
@@ -26,6 +28,7 @@ export function createMemoryStore(): MemoryStore {
   const sessions = new Map<string, SessionRecord>();
   const games = new Map<string, GameRecord>();
   const commands = new Map<string, StoredCommandResult>();
+  const chatMessages = new Map<string, ChatMessageRecord>();
 
   return {
     createRoom(room) {
@@ -69,6 +72,11 @@ export function createMemoryStore(): MemoryStore {
       const game = games.get(gameId);
       return Promise.resolve(game === undefined ? null : clone(game));
     },
+    saveChatMessage(message) {
+      if (chatMessages.has(message.messageId)) return Promise.resolve(false);
+      chatMessages.set(message.messageId, clone(message));
+      return Promise.resolve(true);
+    },
     processGameCommand(gameId, commandId, mutate) {
       const commandKey = `${gameId}:${commandId}`;
       const existing = commands.get(commandKey);
@@ -102,6 +110,7 @@ export function createMemoryStore(): MemoryStore {
         sessions: clone([...sessions.values()]),
         games: clone([...games.values()]),
         commands: clone([...commands.values()]),
+        chatMessages: clone([...chatMessages.values()]),
       };
     },
   };

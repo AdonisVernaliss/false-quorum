@@ -1,4 +1,6 @@
-import { createEngine } from "@false-quorum/engine";
+import { randomUUID } from "node:crypto";
+
+import { createEngine, type ActorContext } from "@false-quorum/engine";
 import { classicMafiaV1, type MafiaCommand } from "@false-quorum/ruleset-mafia";
 
 import type { FalseQuorumStore, StoredCommandResult } from "../domain/store.js";
@@ -26,9 +28,34 @@ export class GameCommandService {
 
   async applyGameCommand(token: string, input: GameCommandInput): Promise<StoredCommandResult> {
     const session = await this.sessions.resumeSession(token);
+    return this.applyPlayerCommand(session.playerId, session.roomId, input);
+  }
+
+  async applyPlayerCommand(
+    playerId: string,
+    roomId: string,
+    input: GameCommandInput,
+  ): Promise<StoredCommandResult> {
+    return this.applyActorCommand({ kind: "player", playerId }, roomId, input);
+  }
+
+  async applySystemCommand(gameId: string, expectedRevision: number): Promise<StoredCommandResult> {
+    return this.applyActorCommand({ kind: "system" }, null, {
+      commandId: randomUUID(),
+      gameId,
+      expectedRevision,
+      command: { type: "EXPIRE_PHASE" },
+    });
+  }
+
+  private async applyActorCommand(
+    actor: ActorContext,
+    roomId: string | null,
+    input: GameCommandInput,
+  ): Promise<StoredCommandResult> {
     return this.queue.run(input.gameId, async () =>
       this.store.processGameCommand(input.gameId, input.commandId, (game) => {
-        if (game.roomId !== session.roomId) throw new Error("GAME_NOT_FOUND");
+        if (roomId !== null && game.roomId !== roomId) throw new Error("GAME_NOT_FOUND");
         if (game.state.revision !== input.expectedRevision) {
           return {
             result: {
@@ -42,11 +69,7 @@ export class GameCommandService {
           };
         }
 
-        const result = engine.applyCommand(
-          game.state,
-          { kind: "player", playerId: session.playerId },
-          input.command,
-        );
+        const result = engine.applyCommand(game.state, actor, input.command);
         if (!result.accepted) {
           return {
             result: {

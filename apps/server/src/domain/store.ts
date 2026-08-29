@@ -26,6 +26,14 @@ export interface SessionRecord {
   readonly createdAt: string;
 }
 
+export interface ChatMessageRecord {
+  readonly messageId: string;
+  readonly gameId: string;
+  readonly playerId: string;
+  readonly body: string;
+  readonly createdAt: string;
+}
+
 export interface GameRecord {
   readonly gameId: string;
   readonly roomId: string;
@@ -57,6 +65,7 @@ export interface FalseQuorumStore {
   getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null>;
   createGame(game: GameRecord): Promise<void>;
   getGame(gameId: string): Promise<GameRecord | null>;
+  saveChatMessage(message: ChatMessageRecord): Promise<boolean>;
   processGameCommand(
     gameId: string,
     commandId: string,
