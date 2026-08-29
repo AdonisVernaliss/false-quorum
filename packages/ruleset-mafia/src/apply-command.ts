@@ -2,6 +2,7 @@ import type { ActorContext, Decision, SequencedEvent } from "@false-quorum/engin
 
 import { decideNightCommand } from "./night.js";
 import type { MafiaCommand, MafiaEvent, MafiaGameState } from "./types.js";
+import { decideDiscussionCommand, decideVotingCommand } from "./voting.js";
 
 function reject(code: string): Decision<MafiaEvent> {
   return { accepted: false, code };
@@ -58,6 +59,8 @@ export function decideMafiaCommand(
   if (state.status === "ended") return reject("GAME_ENDED");
   if (state.phase === "role-reveal") return decideRoleReveal(state, actor, command);
   if (state.phase === "night") return decideNightCommand(state, actor, command);
+  if (state.phase === "discussion") return decideDiscussionCommand(state, actor, command);
+  if (state.phase === "voting") return decideVotingCommand(state, actor, command);
   return reject("COMMAND_NOT_AVAILABLE");
 }
 
@@ -139,7 +142,11 @@ export function evolveMafiaEvent(
         ),
       };
     case "VoteCast":
-      throw new Error(`Event ${event.type} is not implemented`);
+      return {
+        ...state,
+        revision: event.revision,
+        votes: { ...state.votes, [event.voterId]: event.targetId },
+      };
     case "GameEnded":
       return {
         ...state,

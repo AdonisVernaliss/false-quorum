@@ -2,6 +2,7 @@ import type { ActorContext, Decision } from "@false-quorum/engine";
 
 import type { MafiaAbilityId } from "./constants.js";
 import type { MafiaCommand, MafiaEvent, MafiaGameState, NightAction } from "./types.js";
+import { determineWinner } from "./win-conditions.js";
 
 type NightActionKey = keyof MafiaGameState["nightActions"];
 
@@ -62,18 +63,6 @@ function allActionsAccountedFor(
   return activeAbilityPlayers(state).every((player) => accounted.has(player.playerId));
 }
 
-function winnerAfterNight(state: MafiaGameState, killedPlayerId: string | null) {
-  const living = state.players.filter(
-    (player) => player.alive && player.playerId !== killedPlayerId,
-  );
-  const mafiaCount = living.filter((player) => player.factionId === "mafia").length;
-  const townCount = living.length - mafiaCount;
-
-  if (mafiaCount === 0) return "town" as const;
-  if (mafiaCount >= townCount) return "mafia" as const;
-  return null;
-}
-
 function resolutionEvents(
   state: MafiaGameState,
   pendingEvents: readonly MafiaEvent[],
@@ -102,7 +91,7 @@ function resolutionEvents(
     events.push({ type: "PlayerDied", playerId: killedPlayerId, cause: "night" });
   }
 
-  const winner = winnerAfterNight(state, killedPlayerId);
+  const winner = determineWinner(state.players, killedPlayerId);
   events.push(
     winner === null
       ? { type: "PhaseChanged", phase: "discussion", round: state.round }

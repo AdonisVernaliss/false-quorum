@@ -7,3 +7,5 @@ export * from "./preset.js";
 export * from "./project.js";
 export * from "./ruleset.js";
 export * from "./types.js";
+export * from "./voting.js";
+export * from "./win-conditions.js";

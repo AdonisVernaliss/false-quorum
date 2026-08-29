@@ -50,5 +50,11 @@ export function getAllowedMafiaCommands(
     ];
   }
 
+  if (state.phase === "voting") {
+    return state.players
+      .filter((target) => target.alive)
+      .map((target) => ({ type: "CAST_VOTE", targetId: target.playerId }));
+  }
+
   return [];
 }
