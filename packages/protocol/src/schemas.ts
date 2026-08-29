@@ -31,6 +31,39 @@ export const roomReadySchema = z
 
 export const roomStartSchema = z.object({ protocolVersion: protocolVersionSchema }).strict();
 
+export const roomMemberSchema = z
+  .object({
+    playerId: identifierSchema,
+    displayName: displayNameSchema,
+    seat: z.number().int().min(0).max(5),
+    ready: z.boolean(),
+    controller: z.enum(["human", "bot"]),
+  })
+  .strict();
+
+export const roomSchema = z
+  .object({
+    roomId: identifierSchema,
+    code: roomCodeSchema,
+    hostPlayerId: identifierSchema,
+    status: z.enum(["lobby", "active"]),
+    gameId: identifierSchema.nullable(),
+    members: z.array(roomMemberSchema).max(6),
+  })
+  .strict();
+
+export const roomResponseSchema = z
+  .object({ protocolVersion: protocolVersionSchema, room: roomSchema })
+  .strict();
+
+export const sessionResponseSchema = z
+  .object({
+    protocolVersion: protocolVersionSchema,
+    playerId: identifierSchema,
+    room: roomSchema,
+  })
+  .strict();
+
 export const acknowledgeRoleCommandSchema = z
   .object({ type: z.literal("ACKNOWLEDGE_ROLE") })
   .strict();
@@ -133,6 +166,10 @@ export const playerProjectionSchema = z
 export type RoomCreateInput = z.infer<typeof roomCreateSchema>;
 export type RoomJoinInput = z.infer<typeof roomJoinSchema>;
 export type RoomReadyInput = z.infer<typeof roomReadySchema>;
+export type RoomDto = z.infer<typeof roomSchema>;
+export type RoomMemberDto = z.infer<typeof roomMemberSchema>;
+export type RoomResponse = z.infer<typeof roomResponseSchema>;
+export type SessionResponse = z.infer<typeof sessionResponseSchema>;
 export type GameCommand = z.infer<typeof gameCommandSchema>;
 export type GameCommandEnvelope = z.infer<typeof gameCommandEnvelopeSchema>;
 export type ChatMessageInput = z.infer<typeof chatMessageSchema>;

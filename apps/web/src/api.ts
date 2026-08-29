@@ -1,0 +1,75 @@
+import {
+  roomResponseSchema,
+  sessionResponseSchema,
+  type RoomDto,
+  type SessionResponse,
+} from "@false-quorum/protocol";
+
+async function request(path: string, init?: RequestInit): Promise<unknown> {
+  const response = await fetch(path, {
+    ...init,
+    credentials: "include",
+    headers: { "content-type": "application/json", ...init?.headers },
+  });
+  const body = (await response.json()) as unknown;
+  if (!response.ok) throw new Error("REQUEST_REJECTED");
+  return body;
+}
+
+export async function restoreSession(): Promise<SessionResponse | null> {
+  try {
+    return sessionResponseSchema.parse(await request("/api/session"));
+  } catch {
+    return null;
+  }
+}
+
+export async function createRoom(input: {
+  readonly displayName: string;
+  readonly password?: string;
+}): Promise<RoomDto> {
+  const body = await request("/api/rooms", {
+    method: "POST",
+    body: JSON.stringify({ protocolVersion: 1, ...input }),
+  });
+  return roomResponseSchema.parse(body).room;
+}
+
+export async function joinRoom(input: {
+  readonly displayName: string;
+  readonly roomCode: string;
+  readonly password?: string;
+}): Promise<RoomDto> {
+  const body = await request("/api/rooms/join", {
+    method: "POST",
+    body: JSON.stringify({ protocolVersion: 1, ...input }),
+  });
+  return roomResponseSchema.parse(body).room;
+}
+
+export async function setReady(roomCode: string, ready: boolean): Promise<RoomDto> {
+  const body = await request(`/api/rooms/${roomCode}/ready`, {
+    method: "POST",
+    body: JSON.stringify({ protocolVersion: 1, ready }),
+  });
+  return roomResponseSchema.parse(body).room;
+}
+
+export async function fillSeat(roomCode: string): Promise<RoomDto> {
+  const body = await request(`/api/rooms/${roomCode}/fill`, {
+    method: "POST",
+    body: JSON.stringify({ protocolVersion: 1 }),
+  });
+  return roomResponseSchema.parse(body).room;
+}
+
+export async function startGame(roomCode: string): Promise<RoomDto> {
+  const body = await request(`/api/rooms/${roomCode}/start`, {
+    method: "POST",
+    body: JSON.stringify({ protocolVersion: 1 }),
+  });
+  if (typeof body !== "object" || body === null || !("room" in body)) {
+    throw new Error("INVALID_RESPONSE");
+  }
+  return roomResponseSchema.shape.room.parse(body.room);
+}

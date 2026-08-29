@@ -1,0 +1,200 @@
+import type {
+  ChatMessageDto,
+  GameCommand,
+  PlayerProjectionDto,
+  RoomDto,
+} from "@false-quorum/protocol";
+import { useEffect, useMemo, useRef, useState } from "react";
+
+import * as api from "./api.js";
+import { GameView } from "./components/GameView.js";
+import { Landing } from "./components/Landing.js";
+import { Lobby } from "./components/Lobby.js";
+import { translate, type Locale, type TranslationKey } from "./i18n.js";
+import { connectGameSocket, type GameConnection } from "./socket.js";
+
+export interface AppProps {
+  readonly initialRoom?: RoomDto | null;
+  readonly initialProjection?: PlayerProjectionDto | null;
+  readonly initialConnected?: boolean;
+}
+
+function storedLocale(): Locale {
+  const storage = typeof window === "undefined" ? null : window.localStorage;
+  const value = typeof storage?.getItem === "function" ? storage.getItem("fq-locale") : null;
+  return value === "ru" || value === "de" ? value : "en";
+}
+
+export function App({ initialRoom, initialProjection, initialConnected = true }: AppProps) {
+  const networkEnabled = initialRoom === undefined && initialProjection === undefined;
+  const [locale, setLocale] = useState<Locale>(storedLocale);
+  const [room, setRoom] = useState<RoomDto | null>(initialRoom ?? null);
+  const [projection, setProjection] = useState<PlayerProjectionDto | null>(
+    initialProjection ?? null,
+  );
+  const [playerId, setPlayerId] = useState<string | null>(initialProjection?.self.playerId ?? null);
+  const [connected, setConnected] = useState(initialConnected);
+  const [replaced, setReplaced] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [messages, setMessages] = useState<ChatMessageDto[]>([]);
+  const connection = useRef<GameConnection | null>(null);
+  const t = useMemo(
+    () =>
+      (key: TranslationKey): string =>
+        translate(locale, key),
+    [locale],
+  );
+
+  const changeLocale = (next: Locale): void => {
+    if (typeof window.localStorage?.setItem === "function") {
+      window.localStorage.setItem("fq-locale", next);
+    }
+    setLocale(next);
+  };
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
+  useEffect(() => {
+    if (!networkEnabled) return;
+    void api.restoreSession().then((session) => {
+      if (session !== null) {
+        setRoom(session.room);
+        setPlayerId(session.playerId);
+      }
+    });
+  }, [networkEnabled]);
+
+  useEffect(() => {
+    if (!networkEnabled || room === null) return;
+    connection.current?.disconnect();
+    connection.current = connectGameSocket({
+      onConnected: setConnected,
+      onProjection: setProjection,
+      onSession(session) {
+        setPlayerId(session.playerId);
+        if (session.game !== null) setProjection(session.game);
+      },
+      onReplaced() {
+        setReplaced(true);
+        setConnected(false);
+      },
+      onChat(message) {
+        setMessages((current) => [...current, message]);
+      },
+    });
+    return () => {
+      connection.current?.disconnect();
+      connection.current = null;
+    };
+  }, [networkEnabled, room?.roomId]);
+
+  useEffect(() => {
+    if (!networkEnabled || room?.status !== "lobby") return;
+    const handle = window.setInterval(() => {
+      void api.restoreSession().then((session) => {
+        if (session !== null) setRoom(session.room);
+      });
+    }, 2_000);
+    return () => window.clearInterval(handle);
+  }, [networkEnabled, room?.status]);
+
+  const run = async (task: () => Promise<void>): Promise<void> => {
+    setBusy(true);
+    setError(null);
+    try {
+      await task();
+    } catch {
+      setError(t("connectionError"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const create = (input: { displayName: string; password?: string }): Promise<void> =>
+    run(async () => {
+      setRoom(await api.createRoom(input));
+    });
+  const join = (input: {
+    displayName: string;
+    roomCode: string;
+    password?: string;
+  }): Promise<void> =>
+    run(async () => {
+      setRoom(await api.joinRoom(input));
+    });
+
+  const sendCommand = async (command: GameCommand): Promise<void> => {
+    if (projection === null || connection.current === null) return;
+    const result = await connection.current.sendCommand(
+      projection.gameId,
+      projection.revision,
+      command,
+    );
+    if (!result.accepted) setError(t("connectionError"));
+  };
+
+  return (
+    <div className="app-frame">
+      <nav className="utility" aria-label="Language">
+        {(["EN", "RU", "DE"] as const).map((label) => (
+          <button
+            className={locale === label.toLowerCase() ? "active" : ""}
+            key={label}
+            type="button"
+            aria-label={label}
+            onClick={() => changeLocale(label.toLowerCase() as Locale)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      {!connected && room !== null ? (
+        <div className="connection-banner" role="status">
+          {replaced ? t("replaced") : t("reconnecting")}
+        </div>
+      ) : null}
+      {error === null ? null : <div className="error-banner">{error}</div>}
+
+      {room === null ? (
+        <Landing t={t} busy={busy} onCreate={create} onJoin={join} />
+      ) : projection === null ? (
+        <Lobby
+          room={room}
+          playerId={playerId}
+          t={t}
+          onReady={() =>
+            run(async () => {
+              setRoom(await api.setReady(room.code, true));
+            })
+          }
+          onFill={() =>
+            run(async () => {
+              setRoom(await api.fillSeat(room.code));
+            })
+          }
+          onStart={() =>
+            run(async () => {
+              setRoom(await api.startGame(room.code));
+            })
+          }
+        />
+      ) : (
+        <GameView
+          projection={projection}
+          locale={locale}
+          t={t}
+          messages={messages}
+          onCommand={sendCommand}
+          onChat={async (message) => {
+            if (connection.current !== null) {
+              await connection.current.sendChat(projection.gameId, message);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
