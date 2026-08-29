@@ -139,6 +139,7 @@ export function createSocketServer(
     const room = await dependencies.store.getRoomById(socket.data.roomId);
     if (room === null) throw new Error("ROOM_NOT_FOUND");
     const game = room.gameId === null ? null : await dependencies.store.getGame(room.gameId);
+    if (game !== null) syncTimer(game);
     const messages =
       game === null
         ? []
@@ -159,7 +160,7 @@ export function createSocketServer(
 
   function syncTimer(game: GameRecord): void {
     const scheduledPhase = scheduledPhases.get(game.gameId);
-    if (scheduledPhase === game.state.phase) {
+    if (scheduledPhase === game.state.phase && timers.getDeadline(game.gameId) !== null) {
       timers.updateRevision(game.gameId, game.state.revision);
       return;
     }

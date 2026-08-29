@@ -388,10 +388,12 @@ describe("authenticated Socket.IO", () => {
     await expect(receivedMessage).resolves.toBe("I have a quiet suspicion.");
     expect(store.snapshot().chatMessages).toHaveLength(1);
 
+    runtime.timers.cancel(started.game.gameId);
     reconnected.client.disconnect();
     const afterChatReconnect = await connectClient(baseUrl, secondMember.sessionToken);
     expect(afterChatReconnect.projection.messages).toEqual([
       expect.objectContaining({ body: "I have a quiet suspicion." }),
     ]);
+    expect(afterChatReconnect.projection.game?.phaseEndsAt).not.toBeNull();
   });
 });

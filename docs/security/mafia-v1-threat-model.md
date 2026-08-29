@@ -66,7 +66,8 @@ result without applying twice. Two concurrent commands for one game must be seri
 ## Known limitations before wider deployment
 
 - Timers, active-connection state, automated-seat controller state, and rate limits are process
-  local. Run exactly one application replica. A restart does not yet restore active phase deadlines.
+  local. Run exactly one application replica. After a restart, the first returning player restarts
+  the current phase with a fresh full deadline rather than recovering the original remaining time.
 - Guest sessions have a revocation column but no expiry or cleanup policy in this slice.
 - Rate limiting is not shared across processes and should be reinforced at the reverse proxy.
 - Discussion content has validation but no moderation or retention controls.
