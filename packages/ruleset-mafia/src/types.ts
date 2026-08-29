@@ -41,18 +41,61 @@ export interface MafiaGameState extends GameState {
     protect: NightAction | null;
     investigate: NightAction | null;
   }>;
+  readonly nightSkips: readonly PlayerId[];
   readonly investigations: Readonly<Record<PlayerId, readonly InvestigationRecord[]>>;
   readonly votes: Readonly<Record<PlayerId, PlayerId>>;
   readonly winner: MafiaFactionId | null;
 }
 
-export interface MafiaCommand extends GameCommand {
-  readonly type: "ACKNOWLEDGE_ROLE" | "USE_ABILITY" | "SKIP_ACTION" | "CAST_VOTE" | "EXPIRE_PHASE";
-}
+export type MafiaCommand =
+  | (GameCommand & { readonly type: "ACKNOWLEDGE_ROLE" })
+  | (GameCommand & {
+      readonly type: "USE_ABILITY";
+      readonly abilityId: MafiaAbilityId;
+      readonly targetId: PlayerId;
+    })
+  | (GameCommand & { readonly type: "SKIP_ACTION" })
+  | (GameCommand & { readonly type: "CAST_VOTE"; readonly targetId: PlayerId })
+  | (GameCommand & { readonly type: "EXPIRE_PHASE" });
 
-export interface MafiaEvent extends GameEventPayload {
-  readonly type: string;
-}
+export type MafiaEvent =
+  | (GameEventPayload & { readonly type: "RoleAcknowledged"; readonly playerId: PlayerId })
+  | (GameEventPayload & {
+      readonly type: "PhaseChanged";
+      readonly phase: MafiaPhaseId;
+      readonly round: number;
+    })
+  | (GameEventPayload & {
+      readonly type: "NightActionSubmitted";
+      readonly abilityId: MafiaAbilityId;
+      readonly actorId: PlayerId;
+      readonly targetId: PlayerId;
+    })
+  | (GameEventPayload & {
+      readonly type: "NightActionSkipped";
+      readonly abilityId: MafiaAbilityId;
+      readonly actorId: PlayerId;
+    })
+  | (GameEventPayload & {
+      readonly type: "InvestigationResolved";
+      readonly investigatorId: PlayerId;
+      readonly targetId: PlayerId;
+      readonly result: InvestigationRecord["result"];
+    })
+  | (GameEventPayload & {
+      readonly type: "PlayerDied";
+      readonly playerId: PlayerId;
+      readonly cause: "night" | "vote";
+    })
+  | (GameEventPayload & {
+      readonly type: "VoteCast";
+      readonly voterId: PlayerId;
+      readonly targetId: PlayerId;
+    })
+  | (GameEventPayload & {
+      readonly type: "GameEnded";
+      readonly winner: MafiaFactionId;
+    });
 
 export interface PublicPlayer {
   readonly playerId: PlayerId;

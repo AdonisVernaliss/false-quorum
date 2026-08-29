@@ -64,6 +64,7 @@ export function createClassicMafiaGame({
       };
     }),
     nightActions: { kill: null, protect: null, investigate: null },
+    nightSkips: [],
     investigations: {},
     votes: {},
     winner: null,
