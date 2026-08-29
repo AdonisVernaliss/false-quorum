@@ -32,8 +32,10 @@ result without applying twice. Two concurrent commands for one game must be seri
 
 - Strict Zod schemas reject malformed protocol v1 payloads and cap JSON/WebSocket payloads at 16
   KiB. Chat messages are limited to 500 characters.
-- Guest tokens contain 256 random bits. Only SHA-256 digests are stored. Cookies are `HttpOnly`,
-  `Secure`, `SameSite=Strict`, path `/`, and use the `__Host-` prefix.
+- Guest tokens contain 256 random bits. Only SHA-256 digests are stored. Production cookies are
+  `HttpOnly`, `Secure`, `SameSite=Strict`, path `/`, and use the `__Host-` prefix. Explicit
+  development HTTP origins use an `HttpOnly`, `SameSite=Strict`, host-only cookie without `Secure`;
+  production startup rejects a non-HTTPS public origin.
 - Room passwords use scrypt with a random per-room salt and constant-time comparison.
 - Non-GET API requests and Socket.IO handshakes require an exact allowed Origin.
 - The browser receives no authoritative snapshot. Ruleset projection tests recursively verify that

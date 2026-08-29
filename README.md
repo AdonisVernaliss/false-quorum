@@ -26,11 +26,30 @@ pass-and-play are outside this slice.
 
 ```bash
 npm install
-npm run verify
+createdb false_quorum
+cp .env.local.example .env.local
+npm run build
+npm run start:local
 ```
 
-Tests use an in-memory store by default. Set `DATABASE_URL` to include the PostgreSQL integration
-tests. The CI workflow provides PostgreSQL 16.
+Open `http://localhost:3000`. PostgreSQL must be running before the server starts. The server
+applies migrations automatically and serves both the web client and WebSocket endpoint from the
+same port.
+
+For a second device on the same network, replace `localhost` in `PUBLIC_APP_URL` with the host
+computer's LAN address and add that exact origin to `ALLOWED_ORIGINS`, then rebuild and restart.
+Open the same address on both devices. Development sessions support plain HTTP; production requires
+HTTPS.
+
+Run the complete validation suite with:
+
+```bash
+createdb false_quorum_test
+DATABASE_URL=postgresql://127.0.0.1:5432/false_quorum_test npm run verify
+```
+
+The PostgreSQL integration test clears its target tables. Always use a dedicated test database;
+never point it at the local game database. Without `DATABASE_URL`, that integration test is skipped.
 
 ## Repository layout
 

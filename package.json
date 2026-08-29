@@ -12,10 +12,13 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run build:packages && npm run build:apps",
+    "build:packages": "npm run build --workspace @false-quorum/engine --workspace @false-quorum/ruleset-mafia --workspace @false-quorum/bots --workspace @false-quorum/protocol",
+    "build:apps": "npm run build --workspace @false-quorum/server --workspace @false-quorum/web",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",
+    "start:local": "node --env-file=.env.local apps/server/dist/server.js",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run build"
