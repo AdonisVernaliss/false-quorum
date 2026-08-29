@@ -95,6 +95,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
       onProjection: setProjection,
       onSession(session) {
         setPlayerId(session.playerId);
+        setMessages([...session.messages]);
         if (session.game !== null) setProjection(session.game);
       },
       onReplaced() {
@@ -150,13 +151,35 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
     });
 
   const sendCommand = async (command: GameCommand): Promise<void> => {
-    if (projection === null || connection.current === null) return;
-    const result = await connection.current.sendCommand(
-      projection.gameId,
-      projection.revision,
-      command,
-    );
-    if (!result.accepted) setError("connectionError");
+    if (projection === null || connection.current === null) {
+      setError("connectionError");
+      return;
+    }
+    try {
+      const result = await connection.current.sendCommand(
+        projection.gameId,
+        projection.revision,
+        command,
+      );
+      setError(result.accepted ? null : "commandRejected");
+    } catch {
+      setError("connectionError");
+    }
+  };
+
+  const sendChat = async (message: string): Promise<boolean> => {
+    if (connection.current === null || projection === null) {
+      setError("connectionError");
+      return false;
+    }
+    try {
+      const result = await connection.current.sendChat(projection.gameId, message);
+      setError(result.accepted ? null : "commandRejected");
+      return result.accepted;
+    } catch {
+      setError("connectionError");
+      return false;
+    }
   };
 
   return (
@@ -215,11 +238,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
           t={t}
           messages={messages}
           onCommand={sendCommand}
-          onChat={async (message) => {
-            if (connection.current !== null) {
-              await connection.current.sendChat(projection.gameId, message);
-            }
-          }}
+          onChat={sendChat}
         />
       )}
     </div>

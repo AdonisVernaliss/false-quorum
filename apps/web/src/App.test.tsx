@@ -75,6 +75,9 @@ describe("False Quorum App", () => {
     expect(screen.getByRole("button", { name: "Join by code" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "DE" }));
     expect(screen.getByRole("button", { name: "Privaten Raum erstellen" })).toBeVisible();
+    expect(
+      screen.getByRole("heading", { name: "Vertrauen wird gezählt. Wahrheit nicht." }),
+    ).toBeVisible();
     expect(document.documentElement.lang).toBe("de");
   });
 
@@ -114,6 +117,25 @@ describe("False Quorum App", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
+  });
+
+  test("keeps a chat draft and explains when the server rejects it", async () => {
+    render(
+      <App
+        initialRoom={room}
+        initialProjection={projection({
+          phase: "discussion",
+          allowedCommands: [],
+        })}
+      />,
+    );
+
+    const input = screen.getByRole("textbox", { name: "Write to the table" });
+    fireEvent.change(input, { target: { value: "The alibi does not hold." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Connection unavailable");
+    expect(input).toHaveValue("The alibi does not hold.");
   });
 
   test("explains an Origin rejection instead of masking it as a connection failure", async () => {

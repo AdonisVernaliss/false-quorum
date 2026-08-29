@@ -329,6 +329,31 @@ export class PostgresStore implements FalseQuorumStore {
     return result.rowCount === 1;
   }
 
+  async listChatMessages(gameId: string): Promise<readonly ChatMessageRecord[]> {
+    const result = await this.pool.query<
+      QueryResultRow & {
+        readonly message_id: string;
+        readonly game_id: string;
+        readonly player_id: string;
+        readonly body: string;
+        readonly created_at: Date;
+      }
+    >(
+      `SELECT message_id, game_id, player_id, body, created_at
+       FROM chat_messages
+       WHERE game_id = $1
+       ORDER BY created_at, message_id`,
+      [gameId],
+    );
+    return result.rows.map((row) => ({
+      messageId: row.message_id,
+      gameId: row.game_id,
+      playerId: row.player_id,
+      body: row.body,
+      createdAt: row.created_at.toISOString(),
+    }));
+  }
+
   async processGameCommand(
     gameId: string,
     commandId: string,

@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
 import "./styles/tokens.css";
 import "./styles/app.css";
+import "./styles/atmosphere.css";
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("Missing application root");

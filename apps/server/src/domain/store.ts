@@ -71,6 +71,7 @@ export interface FalseQuorumStore {
   createGame(game: GameRecord): Promise<void>;
   getGame(gameId: string): Promise<GameRecord | null>;
   saveChatMessage(message: ChatMessageRecord): Promise<boolean>;
+  listChatMessages(gameId: string): Promise<readonly ChatMessageRecord[]>;
   processGameCommand(
     gameId: string,
     commandId: string,

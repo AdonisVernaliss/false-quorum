@@ -67,6 +67,16 @@ describeDatabase("PostgresStore", () => {
       events: [],
     };
     await store.createGame(game);
+    const message = {
+      messageId: randomUUID(),
+      gameId,
+      playerId: playerIds[0] ?? "",
+      body: "Persisted discussion",
+      createdAt: new Date(1_000).toISOString(),
+    };
+    expect(await store.saveChatMessage(message)).toBe(true);
+    expect(await store.saveChatMessage(message)).toBe(false);
+    expect(await store.listChatMessages(gameId)).toEqual([message]);
 
     const engine = createEngine(classicMafiaV1);
     const commandId = randomUUID();

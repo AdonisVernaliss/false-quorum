@@ -35,12 +35,17 @@ export function Landing({ t, busy, onCreate, onJoin }: LandingProps) {
 
   return (
     <main className="landing">
+      <div className="landing-atmosphere" aria-hidden="true">
+        <span className="moon" />
+        <span className="blind-lines" />
+      </div>
       <div className="landing-mark" aria-hidden="true">
-        FQ
+        <span>FQ</span>
       </div>
       <p className="eyebrow">FALSE QUORUM</p>
-      <h1>Trust is counted. Truth is not.</h1>
+      <h1>{t("headline")}</h1>
       <p className="lede">{t("tagline")}</p>
+      <p className="landing-brief">{t("lobbyBrief")}</p>
 
       {mode === "landing" ? (
         <div className="landing-actions">
@@ -71,8 +76,12 @@ export function Landing({ t, busy, onCreate, onJoin }: LandingProps) {
                 minLength={6}
                 maxLength={6}
                 autoCapitalize="characters"
+                autoComplete="one-time-code"
+                spellCheck={false}
                 value={roomCode}
-                onChange={(event) => setRoomCode(event.target.value)}
+                onChange={(event) =>
+                  setRoomCode(event.target.value.replace(/\s+/g, "").toUpperCase())
+                }
               />
             </label>
           ) : null}

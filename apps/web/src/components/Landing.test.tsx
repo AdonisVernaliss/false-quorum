@@ -32,6 +32,7 @@ describe("Landing", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Room code" }), {
       target: { value: " qrm742 " },
     });
+    expect(screen.getByRole("textbox", { name: "Room code" })).toHaveValue("QRM742");
     const submit = screen.getByRole("button", { name: "Join by code" });
     const form = submit.closest("form");
     if (form === null) throw new Error("Missing join form");

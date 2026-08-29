@@ -27,14 +27,38 @@ export function Lobby({ room, playerId, t, onReady, onFill, onStart }: LobbyProp
         </div>
         <span className="seat-count">{room.members.length}/6</span>
       </header>
-      <p className="lede">{t("waiting")}</p>
+      <div className="lobby-intro">
+        <p className="lede">{t("waiting")}</p>
+        <p>{t("lobbyBrief")}</p>
+      </div>
       <ol className="member-list">
         {Array.from({ length: 6 }, (_, seat) => {
           const member = room.members.find((candidate) => candidate.seat === seat);
           return (
-            <li key={seat} className={member === undefined ? "empty" : ""}>
+            <li
+              key={seat}
+              className={[
+                member === undefined ? "empty" : "occupied",
+                member?.ready ? "ready" : "",
+                member?.playerId === playerId ? "self" : "",
+                member?.playerId === room.hostPlayerId ? "host" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
               <span className="seat-number">{String(seat + 1).padStart(2, "0")}</span>
-              <span>{member?.displayName ?? "—"}</span>
+              <span className="member-identity">
+                <strong>{member?.displayName ?? t("emptySeat")}</strong>
+                {member === undefined ? null : (
+                  <small>
+                    {member.playerId === room.hostPlayerId ? t("host") : ""}
+                    {member.playerId === room.hostPlayerId && member.playerId === playerId
+                      ? " · "
+                      : ""}
+                    {member.playerId === playerId ? t("you") : ""}
+                  </small>
+                )}
+              </span>
               {member === undefined ? null : (
                 <span className={`status-dot ${member.ready ? "ready" : ""}`}>
                   {member.controller === "bot"

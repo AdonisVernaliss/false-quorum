@@ -5,6 +5,7 @@ export interface SessionProjection {
   readonly playerId: string;
   readonly roomCode: string;
   readonly game: PlayerProjectionDto | null;
+  readonly messages: readonly ChatMessageDto[];
 }
 
 export interface ChatMessageDto {

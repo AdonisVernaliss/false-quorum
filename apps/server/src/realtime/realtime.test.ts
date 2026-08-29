@@ -312,6 +312,21 @@ describe("authenticated Socket.IO", () => {
     });
     expect(firstHost.client.connected).toBe(false);
 
+    const earlyChatId = "018f6f4e-7b1b-7a6d-8f9e-44e55f20c240";
+    const earlyChatAck = await secondHost.client.emitWithAck("chat:send", {
+      protocolVersion: 1,
+      commandId: earlyChatId,
+      gameId: started.game.gameId,
+      message: "This must not be published yet.",
+    });
+    expect(earlyChatAck).toEqual({
+      accepted: false,
+      commandId: earlyChatId,
+      code: "COMMAND_REJECTED",
+      revision: 0,
+    });
+    expect(store.snapshot().chatMessages).toHaveLength(0);
+
     const secondMember = members[1];
     if (secondMember === undefined) throw new Error("Missing second member");
     const memberConnection = await connectClient(baseUrl, secondMember.sessionToken);
@@ -372,5 +387,11 @@ describe("authenticated Socket.IO", () => {
     });
     await expect(receivedMessage).resolves.toBe("I have a quiet suspicion.");
     expect(store.snapshot().chatMessages).toHaveLength(1);
+
+    reconnected.client.disconnect();
+    const afterChatReconnect = await connectClient(baseUrl, secondMember.sessionToken);
+    expect(afterChatReconnect.projection.messages).toEqual([
+      expect.objectContaining({ body: "I have a quiet suspicion." }),
+    ]);
   });
 });

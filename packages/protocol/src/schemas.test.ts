@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   chatMessageSchema,
+  errorResponseSchema,
   gameCommandEnvelopeSchema,
   roomCreateSchema,
   roomJoinSchema,
@@ -37,6 +38,16 @@ describe("protocol schemas", () => {
     expect(roomCreateSchema.safeParse({ protocolVersion: 2, displayName: "Mara" }).success).toBe(
       false,
     );
+  });
+
+  test("accepts only stable public error codes", () => {
+    expect(errorResponseSchema.parse({ code: "ORIGIN_NOT_ALLOWED" })).toEqual({
+      code: "ORIGIN_NOT_ALLOWED",
+    });
+    expect(errorResponseSchema.safeParse({ code: "DATABASE_DETAILS" }).success).toBe(false);
+    expect(
+      errorResponseSchema.safeParse({ code: "INTERNAL_ERROR", detail: "private" }).success,
+    ).toBe(false);
   });
 
   test("rejects oversized names and chat", () => {

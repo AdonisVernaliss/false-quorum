@@ -9,7 +9,7 @@ interface GameViewProps {
   readonly t: (key: TranslationKey) => string;
   readonly messages: readonly ChatMessageDto[];
   readonly onCommand: (command: GameCommand) => Promise<void>;
-  readonly onChat: (message: string) => Promise<void>;
+  readonly onChat: (message: string) => Promise<boolean>;
 }
 
 function commandLabel(
@@ -40,6 +40,7 @@ function useCountdown(deadline: string | null): string | null {
 export function GameView({ projection, locale, t, messages, onCommand, onChat }: GameViewProps) {
   const [roleRevealed, setRoleRevealed] = useState(false);
   const [message, setMessage] = useState("");
+  const [sending, setSending] = useState(false);
   const countdown = useCountdown(projection.phaseEndsAt);
   const phaseKey = projection.phase === "role-reveal" ? "roleReveal" : projection.phase;
   const roleKey = projection.privateRole?.roleId;
@@ -52,17 +53,22 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
   const submitChat = (event: FormEvent): void => {
     event.preventDefault();
     const body = message.trim();
-    if (body.length === 0) return;
-    setMessage("");
-    void onChat(body);
+    if (body.length === 0 || sending) return;
+    setSending(true);
+    void onChat(body)
+      .then((accepted) => {
+        if (accepted) setMessage("");
+      })
+      .finally(() => setSending(false));
   };
 
   if (projection.phase === "role-reveal" && !roleRevealed) {
     return (
       <main className="sealed shell">
-        <p className="eyebrow">{t("sealedDossier")}</p>
+        <p className="eyebrow">{t("confidential")}</p>
+        <h1>{t("sealedDossier")}</h1>
         <div className="seal" aria-hidden="true">
-          FQ
+          <span>FQ</span>
         </div>
         <p>{t("tagline")}</p>
         <button className="primary" type="button" onClick={() => setRoleRevealed(true)}>
@@ -73,7 +79,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
   }
 
   return (
-    <main className="game shell">
+    <main className={`game shell phase-${projection.phase}`}>
       <header className="phase-header">
         <div>
           <p className="eyebrow">{t("phase")}</p>
@@ -88,10 +94,23 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
       </p>
 
       {roleName === null ? null : (
-        <section className="dossier panel">
-          <p className="eyebrow">{t("dossier")}</p>
-          <h2>{roleName}</h2>
-          <p>{projection.privateRole?.factionId === "town" ? t("town") : t("mafia")}</p>
+        <section className={`dossier panel role-${roleKey ?? "unknown"}`}>
+          <div className="role-mark" aria-hidden="true">
+            {roleKey === "commissioner"
+              ? "C"
+              : roleKey === "doctor"
+                ? "+"
+                : roleKey === "mafia"
+                  ? "M"
+                  : "I"}
+          </div>
+          <div>
+            <p className="eyebrow">{t("dossier")}</p>
+            <h2>{roleName}</h2>
+            <p className="faction">
+              {projection.privateRole?.factionId === "town" ? t("town") : t("mafia")}
+            </p>
+          </div>
           {projection.investigations.length === 0 ? (
             <small>{t("noInvestigation")}</small>
           ) : (
@@ -106,15 +125,26 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         </section>
       )}
 
-      <section className="table panel" aria-label="Table">
+      <section className="table panel" aria-label={t("table")}>
         {projection.players.map((player) => (
-          <article className={`player ${player.alive ? "" : "dead"}`} key={player.playerId}>
+          <article
+            className={[
+              "player",
+              player.alive ? "" : "dead",
+              player.connected ? "connected" : "offline",
+              player.playerId === projection.self.playerId ? "self" : "",
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            key={player.playerId}
+          >
             <span className="seat-number">{String(player.seat + 1).padStart(2, "0")}</span>
             <strong>{player.displayName}</strong>
             <small>
               {player.alive ? t("alive") : t("dead")}
               {player.controller === "bot" ? ` · ${t("bot")}` : ""}
             </small>
+            <span className="presence">{player.connected ? t("connected") : t("offline")}</span>
           </article>
         ))}
       </section>
@@ -153,7 +183,9 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
                 onChange={(event) => setMessage(event.target.value)}
               />
             </label>
-            <button type="submit">{t("send")}</button>
+            <button type="submit" disabled={sending}>
+              {t("send")}
+            </button>
           </form>
         </section>
       ) : null}

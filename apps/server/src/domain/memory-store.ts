@@ -105,6 +105,16 @@ export function createMemoryStore(): MemoryStore {
       chatMessages.set(message.messageId, clone(message));
       return Promise.resolve(true);
     },
+    listChatMessages(gameId) {
+      const messages = [...chatMessages.values()]
+        .filter((message) => message.gameId === gameId)
+        .sort(
+          (left, right) =>
+            left.createdAt.localeCompare(right.createdAt) ||
+            left.messageId.localeCompare(right.messageId),
+        );
+      return Promise.resolve(clone(messages));
+    },
     processGameCommand(gameId, commandId, mutate) {
       const commandKey = `${gameId}:${commandId}`;
       const existing = commands.get(commandKey);

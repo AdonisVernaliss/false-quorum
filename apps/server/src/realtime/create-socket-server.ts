@@ -139,10 +139,20 @@ export function createSocketServer(
     const room = await dependencies.store.getRoomById(socket.data.roomId);
     if (room === null) throw new Error("ROOM_NOT_FOUND");
     const game = room.gameId === null ? null : await dependencies.store.getGame(room.gameId);
+    const messages =
+      game === null
+        ? []
+        : (await dependencies.store.listChatMessages(game.gameId)).map((message) => ({
+            ...message,
+            displayName:
+              room.members.find((member) => member.playerId === message.playerId)?.displayName ??
+              "Unknown player",
+          }));
     const projection: SessionProjection = {
       playerId: socket.data.playerId,
       roomCode: room.code,
       game: game === null ? null : projectionFor(game, room, socket.data.playerId),
+      messages,
     };
     socket.emit("session:projection", projection);
   }
