@@ -1,0 +1,300 @@
+import type { Pool, PoolClient, QueryResultRow } from "pg";
+
+import type {
+  FalseQuorumStore,
+  GameCommandMutation,
+  GameRecord,
+  RoomMemberRecord,
+  RoomRecord,
+  SessionRecord,
+  StoredCommandResult,
+} from "../domain/store.js";
+
+interface RoomRow extends QueryResultRow {
+  readonly room_id: string;
+  readonly code: string;
+  readonly host_player_id: string;
+  readonly status: RoomRecord["status"];
+  readonly password_hash: string | null;
+  readonly game_id: string | null;
+}
+
+interface MemberRow extends QueryResultRow {
+  readonly player_id: string;
+  readonly display_name: string;
+  readonly seat: number;
+  readonly ready: boolean;
+  readonly controller: RoomMemberRecord["controller"];
+}
+
+interface GameRow extends QueryResultRow {
+  readonly game_id: string;
+  readonly room_id: string;
+  readonly initial_snapshot: GameRecord["initialState"];
+  readonly current_snapshot: GameRecord["state"];
+}
+
+interface CommandRow extends QueryResultRow {
+  readonly accepted: boolean;
+  readonly code: string | null;
+  readonly revision: number;
+  readonly result_events: StoredCommandResult["events"];
+}
+
+async function writeMemberships(client: PoolClient, room: RoomRecord): Promise<void> {
+  await client.query("DELETE FROM room_memberships WHERE room_id = $1", [room.roomId]);
+  for (const member of room.members) {
+    await client.query(
+      `INSERT INTO room_memberships
+        (room_id, player_id, display_name, seat, ready, controller)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        room.roomId,
+        member.playerId,
+        member.displayName,
+        member.seat,
+        member.ready,
+        member.controller,
+      ],
+    );
+  }
+}
+
+function toStoredCommand(row: CommandRow, duplicate: boolean): StoredCommandResult {
+  return {
+    accepted: row.accepted,
+    code: row.code,
+    revision: row.revision,
+    events: row.result_events,
+    duplicate,
+  };
+}
+
+export class PostgresStore implements FalseQuorumStore {
+  constructor(private readonly pool: Pool) {}
+
+  async createRoom(room: RoomRecord): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        `INSERT INTO rooms
+          (room_id, code, host_player_id, status, password_hash, game_id)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [room.roomId, room.code, room.hostPlayerId, room.status, room.passwordHash, room.gameId],
+      );
+      await writeMemberships(client, room);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getRoomById(roomId: string): Promise<RoomRecord | null> {
+    return this.readRoom("room_id", roomId);
+  }
+
+  async getRoomByCode(code: string): Promise<RoomRecord | null> {
+    return this.readRoom("code", code);
+  }
+
+  async saveRoom(room: RoomRecord): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const updated = await client.query(
+        `UPDATE rooms
+         SET code = $2, host_player_id = $3, status = $4, password_hash = $5,
+             game_id = $6, updated_at = now()
+         WHERE room_id = $1`,
+        [room.roomId, room.code, room.hostPlayerId, room.status, room.passwordHash, room.gameId],
+      );
+      if (updated.rowCount !== 1) throw new Error("ROOM_NOT_FOUND");
+      await writeMemberships(client, room);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async saveSession(session: SessionRecord): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO guest_sessions (token_digest, player_id, room_id, created_at)
+       VALUES ($1, $2, $3, $4)`,
+      [session.tokenDigest, session.playerId, session.roomId, session.createdAt],
+    );
+  }
+
+  async getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null> {
+    const result = await this.pool.query<
+      QueryResultRow & {
+        readonly token_digest: string;
+        readonly player_id: string;
+        readonly room_id: string;
+        readonly created_at: Date;
+      }
+    >(
+      `SELECT token_digest, player_id, room_id, created_at
+       FROM guest_sessions WHERE token_digest = $1 AND revoked_at IS NULL`,
+      [tokenDigest],
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? null
+      : {
+          tokenDigest: row.token_digest,
+          playerId: row.player_id,
+          roomId: row.room_id,
+          createdAt: row.created_at.toISOString(),
+        };
+  }
+
+  async createGame(game: GameRecord): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO games
+        (game_id, room_id, ruleset_id, ruleset_version, status, current_revision,
+         initial_snapshot, current_snapshot)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        game.gameId,
+        game.roomId,
+        game.state.rulesetId,
+        game.state.rulesetVersion,
+        game.state.status,
+        game.state.revision,
+        game.initialState,
+        game.state,
+      ],
+    );
+  }
+
+  async getGame(gameId: string): Promise<GameRecord | null> {
+    const gameResult = await this.pool.query<GameRow>(
+      `SELECT game_id, room_id, initial_snapshot, current_snapshot
+       FROM games WHERE game_id = $1`,
+      [gameId],
+    );
+    const row = gameResult.rows[0];
+    if (row === undefined) return null;
+    const eventResult = await this.pool.query<
+      QueryResultRow & { readonly event: GameRecord["events"][number] }
+    >("SELECT event FROM game_events WHERE game_id = $1 ORDER BY sequence", [gameId]);
+    return {
+      gameId: row.game_id,
+      roomId: row.room_id,
+      initialState: row.initial_snapshot,
+      state: row.current_snapshot,
+      events: eventResult.rows.map((eventRow) => eventRow.event),
+    };
+  }
+
+  async processGameCommand(
+    gameId: string,
+    commandId: string,
+    mutate: (game: GameRecord) => GameCommandMutation,
+  ): Promise<StoredCommandResult> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const gameResult = await client.query<GameRow>(
+        `SELECT game_id, room_id, initial_snapshot, current_snapshot
+         FROM games WHERE game_id = $1 FOR UPDATE`,
+        [gameId],
+      );
+      const gameRow = gameResult.rows[0];
+      if (gameRow === undefined) throw new Error("GAME_NOT_FOUND");
+
+      const commandResult = await client.query<CommandRow>(
+        `SELECT accepted, code, revision, result_events
+         FROM game_commands WHERE game_id = $1 AND command_id = $2`,
+        [gameId, commandId],
+      );
+      const existing = commandResult.rows[0];
+      if (existing !== undefined) {
+        await client.query("COMMIT");
+        return toStoredCommand(existing, true);
+      }
+
+      const eventResult = await client.query<
+        QueryResultRow & { readonly event: GameRecord["events"][number] }
+      >("SELECT event FROM game_events WHERE game_id = $1 ORDER BY sequence", [gameId]);
+      const current: GameRecord = {
+        gameId: gameRow.game_id,
+        roomId: gameRow.room_id,
+        initialState: gameRow.initial_snapshot,
+        state: gameRow.current_snapshot,
+        events: eventResult.rows.map((row) => row.event),
+      };
+      const mutation = mutate(current);
+
+      for (const event of mutation.events) {
+        await client.query(
+          "INSERT INTO game_events (game_id, sequence, event) VALUES ($1, $2, $3)",
+          [gameId, event.revision, event],
+        );
+      }
+      await client.query(
+        `UPDATE games
+         SET status = $2, current_revision = $3, current_snapshot = $4, updated_at = now()
+         WHERE game_id = $1`,
+        [gameId, mutation.state.status, mutation.state.revision, mutation.state],
+      );
+      await client.query(
+        `INSERT INTO game_commands
+          (game_id, command_id, accepted, code, revision, result_events)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [
+          gameId,
+          commandId,
+          mutation.result.accepted,
+          mutation.result.code,
+          mutation.result.revision,
+          JSON.stringify(mutation.result.events),
+        ],
+      );
+      await client.query("COMMIT");
+      return { ...mutation.result, duplicate: false };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async readRoom(column: "room_id" | "code", value: string): Promise<RoomRecord | null> {
+    const roomResult = await this.pool.query<RoomRow>(
+      `SELECT room_id, code, host_player_id, status, password_hash, game_id
+       FROM rooms WHERE ${column} = $1`,
+      [value],
+    );
+    const room = roomResult.rows[0];
+    if (room === undefined) return null;
+    const memberResult = await this.pool.query<MemberRow>(
+      `SELECT player_id, display_name, seat, ready, controller
+       FROM room_memberships WHERE room_id = $1 ORDER BY seat`,
+      [room.room_id],
+    );
+    return {
+      roomId: room.room_id,
+      code: room.code,
+      hostPlayerId: room.host_player_id,
+      status: room.status,
+      passwordHash: room.password_hash,
+      gameId: room.game_id,
+      members: memberResult.rows.map((member) => ({
+        playerId: member.player_id,
+        displayName: member.display_name,
+        seat: member.seat,
+        ready: member.ready,
+        controller: member.controller,
+      })),
+    };
+  }
+}
