@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { ERROR_CODES } from "./errors.js";
+
 export const PROTOCOL_VERSION = 1 as const;
 
 const protocolVersionSchema = z.literal(PROTOCOL_VERSION);
@@ -7,6 +9,8 @@ const identifierSchema = z.uuid();
 const displayNameSchema = z.string().trim().min(1).max(32);
 const passwordSchema = z.string().min(8).max(128);
 const roomCodeSchema = z.string().regex(/^[A-Z2-9]{6}$/);
+
+export const errorResponseSchema = z.object({ code: z.enum(ERROR_CODES) }).strict();
 
 export const roomCreateSchema = z
   .object({

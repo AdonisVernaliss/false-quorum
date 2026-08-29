@@ -5,6 +5,11 @@ import { Pool } from "pg";
 
 import { loadConfig, type ServerConfig } from "./config.js";
 import { createApp } from "./http/create-app.js";
+import {
+  DEVELOPMENT_SESSION_COOKIE_NAME,
+  SECURE_SESSION_COOKIE,
+  type SessionCookieOptions,
+} from "./http/security.js";
 import { applyMigrations } from "./persistence/migrate.js";
 import { PostgresStore } from "./persistence/postgres-store.js";
 import {
@@ -23,6 +28,14 @@ export interface RunningServer {
 }
 
 export async function startServer(config: ServerConfig = loadConfig()): Promise<RunningServer> {
+  const publicProtocol = new URL(config.publicAppUrl).protocol;
+  if (config.nodeEnv === "production" && publicProtocol !== "https:") {
+    throw new Error("Production PUBLIC_APP_URL must use HTTPS");
+  }
+  const sessionCookie: SessionCookieOptions =
+    publicProtocol === "https:"
+      ? SECURE_SESSION_COOKIE
+      : { name: DEVELOPMENT_SESSION_COOKIE_NAME, secure: false };
   const pool = new Pool({ connectionString: config.databaseUrl });
   await applyMigrations(pool);
   const store = new PostgresStore(pool);
@@ -37,6 +50,7 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     sessions,
     store,
     webDirectory,
+    sessionCookie,
     readiness: async () => {
       try {
         await pool.query("SELECT 1");
@@ -55,6 +69,7 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     store,
     sessions,
     commands,
+    sessionCookieName: sessionCookie.name,
   });
   runtimeReference.current = runtime;
 

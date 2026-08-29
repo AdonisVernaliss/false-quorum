@@ -23,7 +23,7 @@ import { Server, type Socket } from "socket.io";
 import type { FalseQuorumStore, GameRecord, RoomRecord } from "../domain/store.js";
 import type { GameCommandService } from "../services/game-command-service.js";
 import type { SessionService } from "../services/session-service.js";
-import { SESSION_COOKIE_NAME } from "../http/security.js";
+import { SECURE_SESSION_COOKIE } from "../http/security.js";
 import { TimerScheduler, type TimerSchedulerDependencies } from "./timer-scheduler.js";
 
 interface SocketData {
@@ -38,6 +38,7 @@ export interface SocketServerDependencies {
   readonly store: FalseQuorumStore;
   readonly sessions: SessionService;
   readonly commands: GameCommandService;
+  readonly sessionCookieName?: string;
   readonly timerOverrides?: Pick<TimerSchedulerDependencies, "now" | "setTimer" | "clearTimer">;
 }
 
@@ -82,6 +83,7 @@ export function createSocketServer(
   dependencies: SocketServerDependencies,
 ): FalseQuorumSocketRuntime {
   const allowedOrigins = new Set(dependencies.allowedOrigins);
+  const sessionCookieName = dependencies.sessionCookieName ?? SECURE_SESSION_COOKIE.name;
   const activeControllers = new Map<string, string>();
   const botControllers = new Map<string, BotController<MafiaCommand, PlayerProjection>>();
   const scheduledPhases = new Map<string, string>();
@@ -213,7 +215,7 @@ export function createSocketServer(
         if (origin === undefined || !allowedOrigins.has(origin)) {
           throw new Error("ORIGIN_NOT_ALLOWED");
         }
-        const token = cookieValue(socket.handshake.headers.cookie, SESSION_COOKIE_NAME);
+        const token = cookieValue(socket.handshake.headers.cookie, sessionCookieName);
         if (token === null) throw new Error("UNAUTHORIZED");
         const session = await dependencies.sessions.resumeSession(token);
         socket.data.playerId = session.playerId;

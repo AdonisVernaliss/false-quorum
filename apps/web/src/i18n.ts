@@ -50,6 +50,11 @@ const en = {
   send: "Send",
   winner: "Winner",
   connectionError: "Connection unavailable",
+  originError: "This address is not allowed by the server configuration.",
+  roomUnavailable: "Room unavailable, full, or the password is incorrect.",
+  sessionExpired: "Your session is no longer valid. Rejoin the room.",
+  rateLimited: "Too many attempts. Wait a minute and try again.",
+  playersNotReady: "Six ready seats are required before the game can start.",
 } as const;
 
 type Messages = Record<keyof typeof en, string>;
@@ -104,6 +109,11 @@ const ru: Messages = {
   send: "Отправить",
   winner: "Победитель",
   connectionError: "Соединение недоступно",
+  originError: "Этот адрес не разрешён конфигурацией сервера.",
+  roomUnavailable: "Комната недоступна, заполнена или указан неверный пароль.",
+  sessionExpired: "Сессия больше недействительна. Войдите в комнату снова.",
+  rateLimited: "Слишком много попыток. Подождите минуту и повторите.",
+  playersNotReady: "Для начала игры нужны шесть готовых мест.",
 };
 
 const de: Messages = {
@@ -156,6 +166,11 @@ const de: Messages = {
   send: "Senden",
   winner: "Gewinner",
   connectionError: "Verbindung nicht verfügbar",
+  originError: "Diese Adresse ist in der Serverkonfiguration nicht zugelassen.",
+  roomUnavailable: "Der Raum ist nicht verfügbar, voll oder das Passwort ist falsch.",
+  sessionExpired: "Die Sitzung ist nicht mehr gültig. Tritt dem Raum erneut bei.",
+  rateLimited: "Zu viele Versuche. Warte eine Minute und versuche es erneut.",
+  playersNotReady: "Zum Start werden sechs bereite Plätze benötigt.",
 };
 
 const dictionaries: Readonly<Record<Locale, Messages>> = { de, en, ru };

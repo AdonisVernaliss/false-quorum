@@ -61,6 +61,11 @@ export interface FalseQuorumStore {
   getRoomById(roomId: string): Promise<RoomRecord | null>;
   getRoomByCode(code: string): Promise<RoomRecord | null>;
   saveRoom(room: RoomRecord): Promise<void>;
+  mutateRoom(roomId: string, mutate: (room: RoomRecord) => RoomRecord): Promise<RoomRecord>;
+  activateRoom(
+    roomId: string,
+    createGame: (room: RoomRecord) => GameRecord,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }>;
   saveSession(session: SessionRecord): Promise<void>;
   getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null>;
   createGame(game: GameRecord): Promise<void>;

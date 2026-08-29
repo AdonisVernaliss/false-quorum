@@ -25,7 +25,11 @@ export function Landing({ t, busy, onCreate, onJoin }: LandingProps) {
     if (mode === "create") {
       void onCreate({ displayName, ...optionalPassword });
     } else if (mode === "join") {
-      void onJoin({ displayName, roomCode: roomCode.toUpperCase(), ...optionalPassword });
+      void onJoin({
+        displayName: displayName.trim(),
+        roomCode: roomCode.trim().toUpperCase(),
+        ...optionalPassword,
+      });
     }
   };
 

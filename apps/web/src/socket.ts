@@ -17,6 +17,7 @@ export interface SocketHandlers {
   readonly onSession: (projection: SessionProjection) => void;
   readonly onReplaced: () => void;
   readonly onChat: (message: ChatMessageDto) => void;
+  readonly onConnectionError: (code: string) => void;
 }
 
 export interface GameConnection {
@@ -29,6 +30,10 @@ export function connectGameSocket(handlers: SocketHandlers): GameConnection {
   const socket = io({ transports: ["websocket"], withCredentials: true }) as GameSocket;
   socket.on("connect", () => handlers.onConnected(true));
   socket.on("disconnect", () => handlers.onConnected(false));
+  socket.on("connect_error", (error) => {
+    handlers.onConnected(false);
+    handlers.onConnectionError(error.message);
+  });
   socket.on("session:projection", handlers.onSession);
   socket.on("game:projection", handlers.onProjection);
   socket.on("session:replaced", handlers.onReplaced);

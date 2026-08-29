@@ -1,9 +1,21 @@
 import {
+  errorResponseSchema,
   roomResponseSchema,
   sessionResponseSchema,
+  type ErrorCode,
   type RoomDto,
   type SessionResponse,
 } from "@false-quorum/protocol";
+
+export class ApiRequestError extends Error {
+  constructor(
+    readonly code: ErrorCode,
+    readonly status: number,
+  ) {
+    super(code);
+    this.name = "ApiRequestError";
+  }
+}
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
   const response = await fetch(path, {
@@ -12,7 +24,10 @@ async function request(path: string, init?: RequestInit): Promise<unknown> {
     headers: { "content-type": "application/json", ...init?.headers },
   });
   const body = (await response.json()) as unknown;
-  if (!response.ok) throw new Error("REQUEST_REJECTED");
+  if (!response.ok) {
+    const error = errorResponseSchema.safeParse(body);
+    throw new ApiRequestError(error.success ? error.data.code : "INTERNAL_ERROR", response.status);
+  }
   return body;
 }
 

@@ -25,6 +25,26 @@ function storedLocale(): Locale {
   return value === "ru" || value === "de" ? value : "en";
 }
 
+function errorTranslationKey(error: unknown): TranslationKey {
+  if (!(error instanceof api.ApiRequestError)) return "connectionError";
+  switch (error.code) {
+    case "ORIGIN_NOT_ALLOWED":
+      return "originError";
+    case "ROOM_FULL":
+    case "ROOM_NOT_FOUND":
+    case "ROOM_UNAVAILABLE":
+      return "roomUnavailable";
+    case "UNAUTHORIZED":
+      return "sessionExpired";
+    case "RATE_LIMITED":
+      return "rateLimited";
+    case "PLAYERS_NOT_READY":
+      return "playersNotReady";
+    default:
+      return "connectionError";
+  }
+}
+
 export function App({ initialRoom, initialProjection, initialConnected = true }: AppProps) {
   const networkEnabled = initialRoom === undefined && initialProjection === undefined;
   const [locale, setLocale] = useState<Locale>(storedLocale);
@@ -36,7 +56,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
   const [connected, setConnected] = useState(initialConnected);
   const [replaced, setReplaced] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TranslationKey | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const connection = useRef<GameConnection | null>(null);
   const t = useMemo(
@@ -84,6 +104,9 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
       onChat(message) {
         setMessages((current) => [...current, message]);
       },
+      onConnectionError(code) {
+        setError(code === "UNAUTHORIZED" ? "sessionExpired" : "connectionError");
+      },
     });
     return () => {
       connection.current?.disconnect();
@@ -106,8 +129,8 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
     setError(null);
     try {
       await task();
-    } catch {
-      setError(t("connectionError"));
+    } catch (caught) {
+      setError(errorTranslationKey(caught));
     } finally {
       setBusy(false);
     }
@@ -133,7 +156,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
       projection.revision,
       command,
     );
-    if (!result.accepted) setError(t("connectionError"));
+    if (!result.accepted) setError("connectionError");
   };
 
   return (
@@ -156,7 +179,11 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
           {replaced ? t("replaced") : t("reconnecting")}
         </div>
       ) : null}
-      {error === null ? null : <div className="error-banner">{error}</div>}
+      {error === null ? null : (
+        <div className="error-banner" role="alert">
+          {t(error)}
+        </div>
+      )}
 
       {room === null ? (
         <Landing t={t} busy={busy} onCreate={create} onJoin={join} />

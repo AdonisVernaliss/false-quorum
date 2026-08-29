@@ -6,6 +6,8 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 
 import type { GameRecord, RoomRecord } from "../domain/store.js";
+import { RoomService } from "../services/room-service.js";
+import { SessionService } from "../services/session-service.js";
 import { applyMigrations } from "./migrate.js";
 import { PostgresStore } from "./postgres-store.js";
 
@@ -116,5 +118,44 @@ describeDatabase("PostgresStore", () => {
       }),
     ).rejects.toThrow("forced rollback");
     expect(await store.getGame(gameId)).toMatchObject({ state: { revision: 0 }, events: [] });
+  });
+
+  test("preserves every player when five joins arrive concurrently", async () => {
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const host = await rooms.createRoom({ displayName: "Concurrent Host" });
+
+    const joined = await Promise.all(
+      ["One", "Two", "Three", "Four", "Five"].map((displayName) =>
+        rooms.joinRoom({ roomCode: host.room.code, displayName }),
+      ),
+    );
+    const persisted = await store.getRoomById(host.room.roomId);
+
+    expect(joined.map((access) => access.player.seat).sort()).toEqual([1, 2, 3, 4, 5]);
+    expect(persisted?.members.map((member) => member.displayName).sort()).toEqual([
+      "Concurrent Host",
+      "Five",
+      "Four",
+      "One",
+      "Three",
+      "Two",
+    ]);
+  });
+
+  test("preserves every ready flag when players update concurrently", async () => {
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const host = await rooms.createRoom({ displayName: "Ready Host" });
+    const players = [host];
+    for (const displayName of ["Ready 2", "Ready 3", "Ready 4", "Ready 5", "Ready 6"]) {
+      players.push(await rooms.joinRoom({ roomCode: host.room.code, displayName }));
+    }
+
+    await Promise.all(players.map((player) => rooms.setReady(player.sessionToken, true)));
+    const persisted = await store.getRoomById(host.room.roomId);
+
+    expect(persisted?.members).toHaveLength(6);
+    expect(persisted?.members.every((member) => member.ready)).toBe(true);
   });
 });

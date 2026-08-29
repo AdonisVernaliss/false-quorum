@@ -1,6 +1,17 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 
 export const SESSION_COOKIE_NAME = "__Host-fq-session";
+export const DEVELOPMENT_SESSION_COOKIE_NAME = "fq-session";
+
+export interface SessionCookieOptions {
+  readonly name: string;
+  readonly secure: boolean;
+}
+
+export const SECURE_SESSION_COOKIE: SessionCookieOptions = {
+  name: SESSION_COOKIE_NAME,
+  secure: true,
+};
 
 export function securityHeaders(): RequestHandler {
   return (_request, response, next) => {
@@ -69,10 +80,15 @@ export function parseCookie(request: Request, name: string): string | null {
   return null;
 }
 
-export function setSessionCookie(response: Response, token: string): void {
+export function setSessionCookie(
+  response: Response,
+  token: string,
+  options: SessionCookieOptions = SECURE_SESSION_COOKIE,
+): void {
+  const secure = options.secure ? "; Secure" : "";
   response.setHeader(
     "set-cookie",
-    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; HttpOnly; Secure; SameSite=Strict`,
+    `${options.name}=${encodeURIComponent(token)}; Path=/; HttpOnly${secure}; SameSite=Strict`,
   );
 }
 

@@ -88,90 +88,97 @@ export class RoomService {
       throw new Error("ROOM_UNAVAILABLE");
     }
 
-    const player: RoomMemberRecord = {
-      playerId: randomUUID(),
-      displayName: input.displayName,
-      seat: room.members.length,
-      ready: false,
-      controller: "human",
-    };
-    const updated = { ...room, members: [...room.members, player] };
-    await this.store.saveRoom(updated);
+    const playerId = randomUUID();
+    const updated = await this.store.mutateRoom(room.roomId, (current) => {
+      if (
+        current.code !== input.roomCode ||
+        current.status !== "lobby" ||
+        current.members.length >= 6
+      ) {
+        throw new Error("ROOM_UNAVAILABLE");
+      }
+      const player: RoomMemberRecord = {
+        playerId,
+        displayName: input.displayName,
+        seat: current.members.length,
+        ready: false,
+        controller: "human",
+      };
+      return { ...current, members: [...current.members, player] };
+    });
+    const player = updated.members.find((member) => member.playerId === playerId);
+    if (player === undefined) throw new Error("ROOM_UNAVAILABLE");
     const sessionToken = await this.sessions.issueSession(player.playerId, room.roomId);
     return { room: updated, player, sessionToken };
   }
 
   async setReady(token: string, ready: boolean): Promise<RoomRecord> {
     const session = await this.sessions.resumeSession(token);
-    const room = await this.store.getRoomById(session.roomId);
-    if (room === null || room.status !== "lobby") throw new Error("ROOM_UNAVAILABLE");
-    const updated = {
-      ...room,
-      members: room.members.map((member) =>
-        member.playerId === session.playerId ? { ...member, ready } : member,
-      ),
-    };
-    await this.store.saveRoom(updated);
-    return updated;
+    return this.store.mutateRoom(session.roomId, (room) => {
+      if (
+        room.status !== "lobby" ||
+        !room.members.some((member) => member.playerId === session.playerId)
+      ) {
+        throw new Error("ROOM_UNAVAILABLE");
+      }
+      return {
+        ...room,
+        members: room.members.map((member) =>
+          member.playerId === session.playerId ? { ...member, ready } : member,
+        ),
+      };
+    });
   }
 
   async fillOneBotSeat(token: string): Promise<RoomRecord> {
-    const { room } = await this.authorizeHost(token);
-    if (
-      room.status !== "lobby" ||
-      room.members.length !== 5 ||
-      room.members.some((member) => member.controller === "bot")
-    ) {
-      throw new Error("ROOM_UNAVAILABLE");
-    }
-    const bot: RoomMemberRecord = {
-      playerId: randomUUID(),
-      displayName: "Fallback",
-      seat: 5,
-      ready: true,
-      controller: "bot",
-    };
-    const updated = { ...room, members: [...room.members, bot] };
-    await this.store.saveRoom(updated);
-    return updated;
+    const session = await this.sessions.resumeSession(token);
+    return this.store.mutateRoom(session.roomId, (room) => {
+      if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
+      if (
+        room.status !== "lobby" ||
+        room.members.length !== 5 ||
+        room.members.some((member) => member.controller === "bot")
+      ) {
+        throw new Error("ROOM_UNAVAILABLE");
+      }
+      const bot: RoomMemberRecord = {
+        playerId: randomUUID(),
+        displayName: "Fallback",
+        seat: 5,
+        ready: true,
+        controller: "bot",
+      };
+      return { ...room, members: [...room.members, bot] };
+    });
   }
 
   async startGame(
     token: string,
   ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
-    const { room } = await this.authorizeHost(token);
-    if (
-      room.status !== "lobby" ||
-      room.members.length !== 6 ||
-      room.members.some((member) => !member.ready)
-    ) {
-      throw new Error("PLAYERS_NOT_READY");
-    }
-
-    const gameId = randomUUID();
-    const state = createClassicMafiaGame({
-      gameId,
-      playerIds: room.members.map((member) => member.playerId),
-      seed: randomBytes(32).toString("hex"),
-    });
-    const game: GameRecord = {
-      gameId,
-      roomId: room.roomId,
-      initialState: state,
-      state,
-      events: [],
-    };
-    const updatedRoom: RoomRecord = { ...room, status: "active", gameId };
-    await this.store.createGame(game);
-    await this.store.saveRoom(updatedRoom);
-    return { room: updatedRoom, game };
-  }
-
-  private async authorizeHost(token: string) {
     const session = await this.sessions.resumeSession(token);
-    const room = await this.store.getRoomById(session.roomId);
-    if (room === null) throw new Error("ROOM_UNAVAILABLE");
-    if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
-    return { room, session };
+    return this.store.activateRoom(session.roomId, (room) => {
+      if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
+      if (
+        room.status !== "lobby" ||
+        room.members.length !== 6 ||
+        room.members.some((member) => !member.ready)
+      ) {
+        throw new Error("PLAYERS_NOT_READY");
+      }
+
+      const gameId = randomUUID();
+      const state = createClassicMafiaGame({
+        gameId,
+        playerIds: room.members.map((member) => member.playerId),
+        seed: randomBytes(32).toString("hex"),
+      });
+      return {
+        gameId,
+        roomId: room.roomId,
+        initialState: state,
+        state,
+        events: [],
+      } satisfies GameRecord;
+    });
   }
 }

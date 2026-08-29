@@ -4,7 +4,7 @@ import "@testing-library/jest-dom/vitest";
 
 import type { PlayerProjectionDto, RoomDto } from "@false-quorum/protocol";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { App } from "./App.js";
 
@@ -63,7 +63,11 @@ function projection(overrides: Partial<PlayerProjectionDto> = {}): PlayerProject
 }
 
 describe("False Quorum App", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+    vi.unstubAllGlobals();
+  });
   test("offers create and join in all three locales", () => {
     render(<App initialRoom={null} initialProjection={null} />);
 
@@ -110,5 +114,33 @@ describe("False Quorum App", () => {
       />,
     );
     expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
+  });
+
+  test("explains an Origin rejection instead of masking it as a connection failure", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Promise.resolve(
+          new Response(JSON.stringify({ code: "ORIGIN_NOT_ALLOWED" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          }),
+        ),
+      ),
+    );
+    render(<App initialRoom={null} initialProjection={null} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Join by code" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), {
+      target: { value: "Second player" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Room code" }), {
+      target: { value: "QRM742" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Join by code" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "This address is not allowed by the server configuration.",
+    );
   });
 });

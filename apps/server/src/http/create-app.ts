@@ -15,7 +15,8 @@ import {
   httpErrorHandler,
   parseCookie,
   securityHeaders,
-  SESSION_COOKIE_NAME,
+  SECURE_SESSION_COOKIE,
+  type SessionCookieOptions,
   rateLimit,
   setSessionCookie,
 } from "./security.js";
@@ -28,6 +29,7 @@ export interface CreateAppDependencies {
   readonly onGameStarted?: (gameId: string) => Promise<void>;
   readonly readiness?: () => Promise<boolean>;
   readonly webDirectory?: string;
+  readonly sessionCookie?: SessionCookieOptions;
 }
 
 function publicRoom(room: RoomRecord) {
@@ -41,14 +43,15 @@ function publicRoom(room: RoomRecord) {
   };
 }
 
-function requireToken(request: Request): string {
-  const token = parseCookie(request, SESSION_COOKIE_NAME);
+function requireToken(request: Request, cookieName: string): string {
+  const token = parseCookie(request, cookieName);
   if (token === null) throw new Error("UNAUTHORIZED");
   return token;
 }
 
 export function createApp(dependencies: CreateAppDependencies): Express {
   const app = express();
+  const sessionCookie = dependencies.sessionCookie ?? SECURE_SESSION_COOKIE;
   app.disable("x-powered-by");
   app.use(securityHeaders());
   app.use(exactOrigin(dependencies.allowedOrigins));
@@ -70,7 +73,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
         ? { displayName: input.displayName }
         : { displayName: input.displayName, password: input.password },
     );
-    setSessionCookie(response, access.sessionToken);
+    setSessionCookie(response, access.sessionToken, sessionCookie);
     response.status(201).json({ protocolVersion: 1, room: publicRoom(access.room) });
   });
 
@@ -85,13 +88,13 @@ export function createApp(dependencies: CreateAppDependencies): Express {
             password: input.password,
           },
     );
-    setSessionCookie(response, access.sessionToken);
+    setSessionCookie(response, access.sessionToken, sessionCookie);
     response.json({ protocolVersion: 1, room: publicRoom(access.room) });
   });
 
   app.post("/api/rooms/:code/ready", async (request, response) => {
     const input = roomReadySchema.parse(request.body);
-    const token = requireToken(request);
+    const token = requireToken(request, sessionCookie.name);
     const session = await dependencies.sessions.resumeSession(token);
     const room = await dependencies.store.getRoomById(session.roomId);
     if (room === null || room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
@@ -101,7 +104,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
 
   app.post("/api/rooms/:code/fill", async (request, response) => {
     roomStartSchema.parse(request.body);
-    const token = requireToken(request);
+    const token = requireToken(request, sessionCookie.name);
     const updated = await dependencies.rooms.fillOneBotSeat(token);
     if (updated.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
     response.json({ protocolVersion: 1, room: publicRoom(updated) });
@@ -109,7 +112,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
 
   app.post("/api/rooms/:code/start", async (request, response) => {
     roomStartSchema.parse(request.body);
-    const token = requireToken(request);
+    const token = requireToken(request, sessionCookie.name);
     const started = await dependencies.rooms.startGame(token);
     if (started.room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
     await dependencies.onGameStarted?.(started.game.gameId);
@@ -121,7 +124,9 @@ export function createApp(dependencies: CreateAppDependencies): Express {
   });
 
   app.get("/api/session", async (request, response) => {
-    const session = await dependencies.sessions.resumeSession(requireToken(request));
+    const session = await dependencies.sessions.resumeSession(
+      requireToken(request, sessionCookie.name),
+    );
     const room = await dependencies.store.getRoomById(session.roomId);
     if (room === null) throw new Error("ROOM_UNAVAILABLE");
     response.json({

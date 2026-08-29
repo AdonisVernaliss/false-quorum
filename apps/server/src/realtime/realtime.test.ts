@@ -52,14 +52,20 @@ async function listen(app: ReturnType<typeof createApp>): Promise<string> {
   return `http://127.0.0.1:${address.port}`;
 }
 
-async function connectClient(baseUrl: string, token: string) {
+async function connectClient(
+  baseUrl: string,
+  token: string,
+  options: { readonly cookieName?: string; readonly origin?: string } = {},
+) {
+  const cookieName = options.cookieName ?? "__Host-fq-session";
+  const origin = options.origin ?? "https://game.example";
   const client = createClient(baseUrl, {
     autoConnect: false,
     forceNew: true,
     transports: ["websocket"],
     extraHeaders: {
-      Cookie: `__Host-fq-session=${token}`,
-      Origin: "https://game.example",
+      Cookie: `${cookieName}=${token}`,
+      Origin: origin,
     },
   }) as TestClient;
   openClients.push(client);
@@ -99,6 +105,32 @@ describe("secure HTTP application", () => {
       })
       .parse(await response.json());
     expect(responseBody.room.code).toMatch(/^[A-Z2-9]{6}$/);
+  });
+
+  test("uses a non-prefixed session cookie for an explicit HTTP development origin", async () => {
+    const store = createMemoryStore();
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const baseUrl = await listen(
+      createApp({
+        allowedOrigins: ["http://127.0.0.1:3000"],
+        rooms,
+        sessions,
+        store,
+        sessionCookie: { name: "fq-session", secure: false },
+      }),
+    );
+
+    const response = await fetch(`${baseUrl}/api/rooms`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
+      body: JSON.stringify({ protocolVersion: 1, displayName: "Local Mara" }),
+    });
+
+    expect(response.status).toBe(201);
+    expect(response.headers.get("set-cookie")).toMatch(
+      /^fq-session=[^;]+; Path=\/; HttpOnly; SameSite=Strict$/,
+    );
   });
 
   test("rejects a mutation from an unlisted Origin and oversized JSON", async () => {
@@ -173,6 +205,70 @@ describe("TimerScheduler", () => {
 });
 
 describe("authenticated Socket.IO", () => {
+  test("connects two independent HTTP development sessions to the same lobby", async () => {
+    const origin = "http://127.0.0.1:3000";
+    const store = createMemoryStore();
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const commands = new GameCommandService(store, new GameQueue());
+    const app = createApp({
+      allowedOrigins: [origin],
+      rooms,
+      sessions,
+      store,
+      sessionCookie: { name: "fq-session", secure: false },
+    });
+    const server = createServer(app);
+    const runtime = createSocketServer(server, {
+      allowedOrigins: [origin],
+      store,
+      sessions,
+      commands,
+      sessionCookieName: "fq-session",
+    });
+    openRuntimes.push(runtime);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    openServers.push(server);
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing test address");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    const createResponse = await fetch(`${baseUrl}/api/rooms`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ protocolVersion: 1, displayName: "Host" }),
+    });
+    const createBody = z
+      .object({ room: z.object({ code: z.string() }) })
+      .parse(await createResponse.json());
+    const hostCookie = createResponse.headers.get("set-cookie") ?? "";
+    const hostToken = /^fq-session=([^;]+)/.exec(hostCookie)?.[1];
+    if (hostToken === undefined) throw new Error("Missing host token");
+
+    const joinResponse = await fetch(`${baseUrl}/api/rooms/join`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({
+        protocolVersion: 1,
+        displayName: "Guest",
+        roomCode: createBody.room.code,
+      }),
+    });
+    const guestCookie = joinResponse.headers.get("set-cookie") ?? "";
+    const guestToken = /^fq-session=([^;]+)/.exec(guestCookie)?.[1];
+    if (guestToken === undefined) throw new Error("Missing guest token");
+
+    const [host, guest] = await Promise.all([
+      connectClient(baseUrl, hostToken, { cookieName: "fq-session", origin }),
+      connectClient(baseUrl, guestToken, { cookieName: "fq-session", origin }),
+    ]);
+
+    expect(host.projection.game).toBeNull();
+    expect(guest.projection.game).toBeNull();
+    expect(host.projection.playerId).not.toBe(guest.projection.playerId);
+    expect(store.snapshot().rooms[0]?.members).toHaveLength(2);
+  });
+
   test("replaces an old controller, reconnects the same seat, and deduplicates commands", async () => {
     const store = createMemoryStore();
     const sessions = new SessionService(store);

@@ -55,6 +55,34 @@ export function createMemoryStore(): MemoryStore {
       roomIdsByCode.set(room.code, room.roomId);
       return Promise.resolve();
     },
+    mutateRoom(roomId, mutate) {
+      const current = rooms.get(roomId);
+      if (current === undefined) return Promise.reject(new Error("ROOM_NOT_FOUND"));
+      try {
+        const updated = mutate(clone(current));
+        rooms.set(roomId, clone(updated));
+        roomIdsByCode.set(updated.code, roomId);
+        return Promise.resolve(clone(updated));
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error("Room transaction failed"),
+        );
+      }
+    },
+    activateRoom(roomId, createGame) {
+      const current = rooms.get(roomId);
+      if (current === undefined) return Promise.reject(new Error("ROOM_NOT_FOUND"));
+      try {
+        const game = createGame(clone(current));
+        if (games.has(game.gameId)) return Promise.reject(new Error("GAME_ALREADY_EXISTS"));
+        const updated: RoomRecord = { ...current, status: "active", gameId: game.gameId };
+        games.set(game.gameId, clone(game));
+        rooms.set(roomId, clone(updated));
+        return Promise.resolve({ room: clone(updated), game: clone(game) });
+      } catch (error) {
+        return Promise.reject(error instanceof Error ? error : new Error("Room activation failed"));
+      }
+    },
     saveSession(session) {
       sessions.set(session.tokenDigest, clone(session));
       return Promise.resolve();

@@ -100,6 +100,20 @@ describe("room and session services", () => {
       game: { state: { phase: "role-reveal", revision: 0 } },
     });
   });
+
+  test("creates exactly one game when the host starts concurrently", async () => {
+    const { rooms, store, host } = await createFullHumanRoom();
+
+    const results = await Promise.allSettled([
+      rooms.startGame(host.sessionToken),
+      rooms.startGame(host.sessionToken),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(store.snapshot().games).toHaveLength(1);
+    expect(store.snapshot().rooms[0]).toMatchObject({ status: "active" });
+  });
 });
 
 describe("game command service", () => {

@@ -124,6 +124,130 @@ export class PostgresStore implements FalseQuorumStore {
     }
   }
 
+  async mutateRoom(roomId: string, mutate: (room: RoomRecord) => RoomRecord): Promise<RoomRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const roomResult = await client.query<RoomRow>(
+        `SELECT room_id, code, host_player_id, status, password_hash, game_id
+         FROM rooms WHERE room_id = $1 FOR UPDATE`,
+        [roomId],
+      );
+      const room = roomResult.rows[0];
+      if (room === undefined) throw new Error("ROOM_NOT_FOUND");
+      const memberResult = await client.query<MemberRow>(
+        `SELECT player_id, display_name, seat, ready, controller
+         FROM room_memberships WHERE room_id = $1 ORDER BY seat`,
+        [roomId],
+      );
+      const current: RoomRecord = {
+        roomId: room.room_id,
+        code: room.code,
+        hostPlayerId: room.host_player_id,
+        status: room.status,
+        passwordHash: room.password_hash,
+        gameId: room.game_id,
+        members: memberResult.rows.map((member) => ({
+          playerId: member.player_id,
+          displayName: member.display_name,
+          seat: member.seat,
+          ready: member.ready,
+          controller: member.controller,
+        })),
+      };
+      const updated = mutate(current);
+      await client.query(
+        `UPDATE rooms
+         SET code = $2, host_player_id = $3, status = $4, password_hash = $5,
+             game_id = $6, updated_at = now()
+         WHERE room_id = $1`,
+        [
+          updated.roomId,
+          updated.code,
+          updated.hostPlayerId,
+          updated.status,
+          updated.passwordHash,
+          updated.gameId,
+        ],
+      );
+      await writeMemberships(client, updated);
+      await client.query("COMMIT");
+      return updated;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async activateRoom(
+    roomId: string,
+    createGame: (room: RoomRecord) => GameRecord,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const roomResult = await client.query<RoomRow>(
+        `SELECT room_id, code, host_player_id, status, password_hash, game_id
+         FROM rooms WHERE room_id = $1 FOR UPDATE`,
+        [roomId],
+      );
+      const room = roomResult.rows[0];
+      if (room === undefined) throw new Error("ROOM_NOT_FOUND");
+      const memberResult = await client.query<MemberRow>(
+        `SELECT player_id, display_name, seat, ready, controller
+         FROM room_memberships WHERE room_id = $1 ORDER BY seat`,
+        [roomId],
+      );
+      const current: RoomRecord = {
+        roomId: room.room_id,
+        code: room.code,
+        hostPlayerId: room.host_player_id,
+        status: room.status,
+        passwordHash: room.password_hash,
+        gameId: room.game_id,
+        members: memberResult.rows.map((member) => ({
+          playerId: member.player_id,
+          displayName: member.display_name,
+          seat: member.seat,
+          ready: member.ready,
+          controller: member.controller,
+        })),
+      };
+      const game = createGame(current);
+      const updated: RoomRecord = { ...current, status: "active", gameId: game.gameId };
+      await client.query(
+        `INSERT INTO games
+          (game_id, room_id, ruleset_id, ruleset_version, status, current_revision,
+           initial_snapshot, current_snapshot)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          game.gameId,
+          game.roomId,
+          game.state.rulesetId,
+          game.state.rulesetVersion,
+          game.state.status,
+          game.state.revision,
+          game.initialState,
+          game.state,
+        ],
+      );
+      await client.query(
+        `UPDATE rooms SET status = 'active', game_id = $2, updated_at = now()
+         WHERE room_id = $1`,
+        [roomId, game.gameId],
+      );
+      await client.query("COMMIT");
+      return { room: updated, game };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async saveSession(session: SessionRecord): Promise<void> {
     await this.pool.query(
       `INSERT INTO guest_sessions (token_digest, player_id, room_id, created_at)

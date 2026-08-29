@@ -14,6 +14,7 @@ export default defineConfig({
     },
   },
   test: {
+    execArgv: ["--no-experimental-webstorage"],
     environmentOptions: {
       jsdom: { url: "http://localhost/" },
     },
