@@ -1,0 +1,177 @@
+import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
+import { promisify } from "node:util";
+
+import { createClassicMafiaGame } from "@false-quorum/ruleset-mafia";
+
+import type {
+  FalseQuorumStore,
+  GameRecord,
+  RoomMemberRecord,
+  RoomRecord,
+} from "../domain/store.js";
+import type { SessionService } from "./session-service.js";
+
+const scrypt = promisify(scryptCallback);
+const ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+export interface RoomAccess {
+  readonly room: RoomRecord;
+  readonly player: RoomMemberRecord;
+  readonly sessionToken: string;
+}
+
+function createRoomCode(): string {
+  const bytes = randomBytes(6);
+  return [...bytes].map((byte) => ROOM_ALPHABET[byte % ROOM_ALPHABET.length]).join("");
+}
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const derived = (await scrypt(password, salt, 32)) as Buffer;
+  return `${salt.toString("base64url")}.${derived.toString("base64url")}`;
+}
+
+async function passwordMatches(password: string, encoded: string): Promise<boolean> {
+  const [saltText, expectedText] = encoded.split(".");
+  if (saltText === undefined || expectedText === undefined) return false;
+  const expected = Buffer.from(expectedText, "base64url");
+  const actual = (await scrypt(
+    password,
+    Buffer.from(saltText, "base64url"),
+    expected.length,
+  )) as Buffer;
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export class RoomService {
+  constructor(
+    private readonly store: FalseQuorumStore,
+    private readonly sessions: SessionService,
+  ) {}
+
+  async createRoom(input: { readonly displayName: string; readonly password?: string }) {
+    const roomId = randomUUID();
+    const playerId = randomUUID();
+    const player: RoomMemberRecord = {
+      playerId,
+      displayName: input.displayName,
+      seat: 0,
+      ready: false,
+      controller: "human",
+    };
+    const room: RoomRecord = {
+      roomId,
+      code: createRoomCode(),
+      hostPlayerId: playerId,
+      status: "lobby",
+      passwordHash: input.password === undefined ? null : await hashPassword(input.password),
+      members: [player],
+      gameId: null,
+    };
+    await this.store.createRoom(room);
+    const sessionToken = await this.sessions.issueSession(playerId, roomId);
+    return { room, player, sessionToken } satisfies RoomAccess;
+  }
+
+  async joinRoom(input: {
+    readonly roomCode: string;
+    readonly displayName: string;
+    readonly password?: string;
+  }): Promise<RoomAccess> {
+    const room = await this.store.getRoomByCode(input.roomCode);
+    const passwordValid =
+      room?.passwordHash === null ||
+      (room?.passwordHash !== undefined &&
+        input.password !== undefined &&
+        (await passwordMatches(input.password, room.passwordHash)));
+    if (room === null || room.status !== "lobby" || room.members.length >= 6 || !passwordValid) {
+      throw new Error("ROOM_UNAVAILABLE");
+    }
+
+    const player: RoomMemberRecord = {
+      playerId: randomUUID(),
+      displayName: input.displayName,
+      seat: room.members.length,
+      ready: false,
+      controller: "human",
+    };
+    const updated = { ...room, members: [...room.members, player] };
+    await this.store.saveRoom(updated);
+    const sessionToken = await this.sessions.issueSession(player.playerId, room.roomId);
+    return { room: updated, player, sessionToken };
+  }
+
+  async setReady(token: string, ready: boolean): Promise<RoomRecord> {
+    const session = await this.sessions.resumeSession(token);
+    const room = await this.store.getRoomById(session.roomId);
+    if (room === null || room.status !== "lobby") throw new Error("ROOM_UNAVAILABLE");
+    const updated = {
+      ...room,
+      members: room.members.map((member) =>
+        member.playerId === session.playerId ? { ...member, ready } : member,
+      ),
+    };
+    await this.store.saveRoom(updated);
+    return updated;
+  }
+
+  async fillOneBotSeat(token: string): Promise<RoomRecord> {
+    const { room } = await this.authorizeHost(token);
+    if (
+      room.status !== "lobby" ||
+      room.members.length !== 5 ||
+      room.members.some((member) => member.controller === "bot")
+    ) {
+      throw new Error("ROOM_UNAVAILABLE");
+    }
+    const bot: RoomMemberRecord = {
+      playerId: randomUUID(),
+      displayName: "Fallback",
+      seat: 5,
+      ready: true,
+      controller: "bot",
+    };
+    const updated = { ...room, members: [...room.members, bot] };
+    await this.store.saveRoom(updated);
+    return updated;
+  }
+
+  async startGame(
+    token: string,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    const { room } = await this.authorizeHost(token);
+    if (
+      room.status !== "lobby" ||
+      room.members.length !== 6 ||
+      room.members.some((member) => !member.ready)
+    ) {
+      throw new Error("PLAYERS_NOT_READY");
+    }
+
+    const gameId = randomUUID();
+    const state = createClassicMafiaGame({
+      gameId,
+      playerIds: room.members.map((member) => member.playerId),
+      seed: randomBytes(32).toString("hex"),
+    });
+    const game: GameRecord = {
+      gameId,
+      roomId: room.roomId,
+      initialState: state,
+      state,
+      events: [],
+    };
+    const updatedRoom: RoomRecord = { ...room, status: "active", gameId };
+    await this.store.createGame(game);
+    await this.store.saveRoom(updatedRoom);
+    return { room: updatedRoom, game };
+  }
+
+  private async authorizeHost(token: string) {
+    const session = await this.sessions.resumeSession(token);
+    const room = await this.store.getRoomById(session.roomId);
+    if (room === null) throw new Error("ROOM_UNAVAILABLE");
+    if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
+    return { room, session };
+  }
+}

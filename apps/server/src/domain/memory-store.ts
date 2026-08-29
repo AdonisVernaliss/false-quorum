@@ -1,0 +1,108 @@
+import type {
+  FalseQuorumStore,
+  GameCommandMutation,
+  GameRecord,
+  RoomRecord,
+  SessionRecord,
+  StoredCommandResult,
+} from "./store.js";
+
+function clone<Value>(value: Value): Value {
+  return structuredClone(value);
+}
+
+export interface MemoryStore extends FalseQuorumStore {
+  snapshot(): {
+    readonly rooms: readonly RoomRecord[];
+    readonly sessions: readonly SessionRecord[];
+    readonly games: readonly GameRecord[];
+    readonly commands: readonly StoredCommandResult[];
+  };
+}
+
+export function createMemoryStore(): MemoryStore {
+  const rooms = new Map<string, RoomRecord>();
+  const roomIdsByCode = new Map<string, string>();
+  const sessions = new Map<string, SessionRecord>();
+  const games = new Map<string, GameRecord>();
+  const commands = new Map<string, StoredCommandResult>();
+
+  return {
+    createRoom(room) {
+      if (rooms.has(room.roomId) || roomIdsByCode.has(room.code)) {
+        return Promise.reject(new Error("ROOM_CODE_CONFLICT"));
+      }
+      rooms.set(room.roomId, clone(room));
+      roomIdsByCode.set(room.code, room.roomId);
+      return Promise.resolve();
+    },
+    getRoomById(roomId) {
+      const room = rooms.get(roomId);
+      return Promise.resolve(room === undefined ? null : clone(room));
+    },
+    getRoomByCode(code) {
+      const roomId = roomIdsByCode.get(code);
+      if (roomId === undefined) return Promise.resolve(null);
+      const room = rooms.get(roomId);
+      return Promise.resolve(room === undefined ? null : clone(room));
+    },
+    saveRoom(room) {
+      if (!rooms.has(room.roomId)) return Promise.reject(new Error("ROOM_NOT_FOUND"));
+      rooms.set(room.roomId, clone(room));
+      roomIdsByCode.set(room.code, room.roomId);
+      return Promise.resolve();
+    },
+    saveSession(session) {
+      sessions.set(session.tokenDigest, clone(session));
+      return Promise.resolve();
+    },
+    getSessionByDigest(tokenDigest) {
+      const session = sessions.get(tokenDigest);
+      return Promise.resolve(session === undefined ? null : clone(session));
+    },
+    createGame(game) {
+      if (games.has(game.gameId)) return Promise.reject(new Error("GAME_ALREADY_EXISTS"));
+      games.set(game.gameId, clone(game));
+      return Promise.resolve();
+    },
+    getGame(gameId) {
+      const game = games.get(gameId);
+      return Promise.resolve(game === undefined ? null : clone(game));
+    },
+    processGameCommand(gameId, commandId, mutate) {
+      const commandKey = `${gameId}:${commandId}`;
+      const existing = commands.get(commandKey);
+      if (existing !== undefined) {
+        return Promise.resolve({ ...clone(existing), duplicate: true });
+      }
+
+      const current = games.get(gameId);
+      if (current === undefined) return Promise.reject(new Error("GAME_NOT_FOUND"));
+      let mutation: GameCommandMutation;
+      try {
+        mutation = mutate(clone(current));
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error("Game command transaction failed"),
+        );
+      }
+      const storedResult: StoredCommandResult = { ...mutation.result, duplicate: false };
+
+      games.set(gameId, {
+        ...clone(current),
+        state: clone(mutation.state),
+        events: [...current.events, ...clone(mutation.events)],
+      });
+      commands.set(commandKey, clone(storedResult));
+      return Promise.resolve(storedResult);
+    },
+    snapshot() {
+      return {
+        rooms: clone([...rooms.values()]),
+        sessions: clone([...sessions.values()]),
+        games: clone([...games.values()]),
+        commands: clone([...commands.values()]),
+      };
+    },
+  };
+}

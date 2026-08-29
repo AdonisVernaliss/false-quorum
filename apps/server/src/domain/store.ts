@@ -1,0 +1,65 @@
+import type { SequencedEvent } from "@false-quorum/engine";
+import type { MafiaEvent, MafiaGameState } from "@false-quorum/ruleset-mafia";
+
+export interface RoomMemberRecord {
+  readonly playerId: string;
+  readonly displayName: string;
+  readonly seat: number;
+  readonly ready: boolean;
+  readonly controller: "human" | "bot";
+}
+
+export interface RoomRecord {
+  readonly roomId: string;
+  readonly code: string;
+  readonly hostPlayerId: string;
+  readonly status: "lobby" | "active";
+  readonly passwordHash: string | null;
+  readonly members: readonly RoomMemberRecord[];
+  readonly gameId: string | null;
+}
+
+export interface SessionRecord {
+  readonly tokenDigest: string;
+  readonly playerId: string;
+  readonly roomId: string;
+  readonly createdAt: string;
+}
+
+export interface GameRecord {
+  readonly gameId: string;
+  readonly roomId: string;
+  readonly initialState: MafiaGameState;
+  readonly state: MafiaGameState;
+  readonly events: readonly SequencedEvent<MafiaEvent>[];
+}
+
+export interface StoredCommandResult {
+  readonly accepted: boolean;
+  readonly code: string | null;
+  readonly revision: number;
+  readonly events: readonly SequencedEvent<MafiaEvent>[];
+  readonly duplicate: boolean;
+}
+
+export interface GameCommandMutation {
+  readonly result: Omit<StoredCommandResult, "duplicate">;
+  readonly state: MafiaGameState;
+  readonly events: readonly SequencedEvent<MafiaEvent>[];
+}
+
+export interface FalseQuorumStore {
+  createRoom(room: RoomRecord): Promise<void>;
+  getRoomById(roomId: string): Promise<RoomRecord | null>;
+  getRoomByCode(code: string): Promise<RoomRecord | null>;
+  saveRoom(room: RoomRecord): Promise<void>;
+  saveSession(session: SessionRecord): Promise<void>;
+  getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null>;
+  createGame(game: GameRecord): Promise<void>;
+  getGame(gameId: string): Promise<GameRecord | null>;
+  processGameCommand(
+    gameId: string,
+    commandId: string,
+    mutate: (game: GameRecord) => GameCommandMutation,
+  ): Promise<StoredCommandResult>;
+}
