@@ -88,7 +88,12 @@ describe("secure HTTP application", () => {
     const response = await fetch(`${baseUrl}/api/rooms`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: "https://game.example" },
-      body: JSON.stringify({ protocolVersion: 1, displayName: "Mara" }),
+      body: JSON.stringify({
+        protocolVersion: 2,
+        displayName: "Mara",
+        mode: "classic",
+        seatCount: 6,
+      }),
     });
 
     expect(response.status).toBe(201);
@@ -100,7 +105,7 @@ describe("secure HTTP application", () => {
     );
     const responseBody = z
       .object({
-        protocolVersion: z.literal(1),
+        protocolVersion: z.literal(2),
         room: z.object({ code: z.string(), status: z.literal("lobby") }),
       })
       .parse(await response.json());
@@ -124,7 +129,12 @@ describe("secure HTTP application", () => {
     const response = await fetch(`${baseUrl}/api/rooms`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: "http://127.0.0.1:3000" },
-      body: JSON.stringify({ protocolVersion: 1, displayName: "Local Mara" }),
+      body: JSON.stringify({
+        protocolVersion: 2,
+        displayName: "Local Mara",
+        mode: "classic",
+        seatCount: 6,
+      }),
     });
 
     expect(response.status).toBe(201);
@@ -144,12 +154,22 @@ describe("secure HTTP application", () => {
     const wrongOrigin = await fetch(`${baseUrl}/api/rooms`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: "https://other.example" },
-      body: JSON.stringify({ protocolVersion: 1, displayName: "Mara" }),
+      body: JSON.stringify({
+        protocolVersion: 2,
+        displayName: "Mara",
+        mode: "classic",
+        seatCount: 6,
+      }),
     });
     const oversized = await fetch(`${baseUrl}/api/rooms`, {
       method: "POST",
       headers: { "content-type": "application/json", origin: "https://game.example" },
-      body: JSON.stringify({ protocolVersion: 1, displayName: "x".repeat(20_000) }),
+      body: JSON.stringify({
+        protocolVersion: 2,
+        displayName: "x".repeat(20_000),
+        mode: "classic",
+        seatCount: 6,
+      }),
     });
 
     expect(wrongOrigin.status).toBe(403);
@@ -236,7 +256,12 @@ describe("authenticated Socket.IO", () => {
     const createResponse = await fetch(`${baseUrl}/api/rooms`, {
       method: "POST",
       headers: { "content-type": "application/json", origin },
-      body: JSON.stringify({ protocolVersion: 1, displayName: "Host" }),
+      body: JSON.stringify({
+        protocolVersion: 2,
+        displayName: "Host",
+        mode: "classic",
+        seatCount: 6,
+      }),
     });
     const createBody = z
       .object({ room: z.object({ code: z.string() }) })
@@ -249,7 +274,7 @@ describe("authenticated Socket.IO", () => {
       method: "POST",
       headers: { "content-type": "application/json", origin },
       body: JSON.stringify({
-        protocolVersion: 1,
+        protocolVersion: 2,
         displayName: "Guest",
         roomCode: createBody.room.code,
       }),
@@ -274,7 +299,11 @@ describe("authenticated Socket.IO", () => {
     const sessions = new SessionService(store);
     const rooms = new RoomService(store, sessions);
     const commands = new GameCommandService(store, new GameQueue());
-    const host = await rooms.createRoom({ displayName: "Host" });
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "classic",
+      seatCount: 6,
+    });
     const members = [host];
     for (let seat = 2; seat <= 6; seat += 1) {
       members.push(
@@ -314,7 +343,7 @@ describe("authenticated Socket.IO", () => {
 
     const earlyChatId = "018f6f4e-7b1b-7a6d-8f9e-44e55f20c240";
     const earlyChatAck = await secondHost.client.emitWithAck("chat:send", {
-      protocolVersion: 1,
+      protocolVersion: 2,
       commandId: earlyChatId,
       gameId: started.game.gameId,
       message: "This must not be published yet.",
@@ -341,7 +370,7 @@ describe("authenticated Socket.IO", () => {
 
     const commandId = "018f6f4e-7b1b-7a6d-8f9e-44e55f20c241";
     const envelope = {
-      protocolVersion: 1 as const,
+      protocolVersion: 2 as const,
       commandId,
       gameId: started.game.gameId,
       expectedRevision: 0,
@@ -375,7 +404,7 @@ describe("authenticated Socket.IO", () => {
       secondHost.client.once("chat:message", (message) => resolve(message.body));
     });
     const chatAck = await reconnected.client.emitWithAck("chat:send", {
-      protocolVersion: 1,
+      protocolVersion: 2,
       commandId: messageId,
       gameId: started.game.gameId,
       message: "I have a quiet suspicion.",

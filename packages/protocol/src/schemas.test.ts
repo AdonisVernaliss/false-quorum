@@ -15,14 +15,26 @@ const playerId = "018f6f4e-7b1b-7a6d-8f9e-44e55f20c223";
 describe("protocol schemas", () => {
   test("accepts valid room and game command payloads", () => {
     expect(
-      roomCreateSchema.parse({ protocolVersion: 1, displayName: "Mara", password: "quiet-room" }),
-    ).toEqual({ protocolVersion: 1, displayName: "Mara", password: "quiet-room" });
+      roomCreateSchema.parse({
+        protocolVersion: 2,
+        displayName: "Mara",
+        mode: "extended",
+        seatCount: 10,
+        password: "quiet-room",
+      }),
+    ).toEqual({
+      protocolVersion: 2,
+      displayName: "Mara",
+      mode: "extended",
+      seatCount: 10,
+      password: "quiet-room",
+    });
     expect(
-      roomJoinSchema.parse({ protocolVersion: 1, roomCode: "QRM742", displayName: "Otto" }),
-    ).toEqual({ protocolVersion: 1, roomCode: "QRM742", displayName: "Otto" });
+      roomJoinSchema.parse({ protocolVersion: 2, roomCode: "QRM742", displayName: "Otto" }),
+    ).toEqual({ protocolVersion: 2, roomCode: "QRM742", displayName: "Otto" });
     expect(
       gameCommandEnvelopeSchema.parse({
-        protocolVersion: 1,
+        protocolVersion: 2,
         commandId,
         gameId,
         expectedRevision: 7,
@@ -33,9 +45,15 @@ describe("protocol schemas", () => {
 
   test("rejects unknown fields and unsupported protocol versions", () => {
     expect(
-      roomCreateSchema.safeParse({ protocolVersion: 1, displayName: "Mara", admin: true }).success,
+      roomCreateSchema.safeParse({
+        protocolVersion: 2,
+        displayName: "Mara",
+        mode: "classic",
+        seatCount: 6,
+        admin: true,
+      }).success,
     ).toBe(false);
-    expect(roomCreateSchema.safeParse({ protocolVersion: 2, displayName: "Mara" }).success).toBe(
+    expect(roomCreateSchema.safeParse({ protocolVersion: 1, displayName: "Mara" }).success).toBe(
       false,
     );
   });
@@ -52,11 +70,16 @@ describe("protocol schemas", () => {
 
   test("rejects oversized names and chat", () => {
     expect(
-      roomCreateSchema.safeParse({ protocolVersion: 1, displayName: "x".repeat(33) }).success,
+      roomCreateSchema.safeParse({
+        protocolVersion: 2,
+        displayName: "x".repeat(33),
+        mode: "classic",
+        seatCount: 6,
+      }).success,
     ).toBe(false);
     expect(
       chatMessageSchema.safeParse({
-        protocolVersion: 1,
+        protocolVersion: 2,
         commandId,
         gameId,
         message: "x".repeat(501),
@@ -67,7 +90,7 @@ describe("protocol schemas", () => {
   test("rejects invalid UUIDs, revisions, room codes, and malformed commands", () => {
     expect(
       gameCommandEnvelopeSchema.safeParse({
-        protocolVersion: 1,
+        protocolVersion: 2,
         commandId: "not-a-uuid",
         gameId,
         expectedRevision: 0,
@@ -76,7 +99,7 @@ describe("protocol schemas", () => {
     ).toBe(false);
     expect(
       gameCommandEnvelopeSchema.safeParse({
-        protocolVersion: 1,
+        protocolVersion: 2,
         commandId,
         gameId,
         expectedRevision: -1,
@@ -85,7 +108,7 @@ describe("protocol schemas", () => {
     ).toBe(false);
     expect(
       gameCommandEnvelopeSchema.safeParse({
-        protocolVersion: 1,
+        protocolVersion: 2,
         commandId,
         gameId,
         expectedRevision: 0,
@@ -93,8 +116,27 @@ describe("protocol schemas", () => {
       }).success,
     ).toBe(false);
     expect(
-      roomJoinSchema.safeParse({ protocolVersion: 1, roomCode: "bad", displayName: "Otto" })
+      roomJoinSchema.safeParse({ protocolVersion: 2, roomCode: "bad", displayName: "Otto" })
         .success,
+    ).toBe(false);
+  });
+
+  test("enforces supported room sizes for each mode", () => {
+    expect(
+      roomCreateSchema.safeParse({
+        protocolVersion: 2,
+        displayName: "Mara",
+        mode: "classic",
+        seatCount: 12,
+      }).success,
+    ).toBe(true);
+    expect(
+      roomCreateSchema.safeParse({
+        protocolVersion: 2,
+        displayName: "Mara",
+        mode: "extended",
+        seatCount: 7,
+      }).success,
     ).toBe(false);
   });
 });

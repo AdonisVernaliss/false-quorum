@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 
-import { createClassicMafiaGame } from "@false-quorum/ruleset-mafia";
+import { createMafiaGame, presetForMode, type MafiaMode } from "@false-quorum/ruleset-mafia";
 
 import type {
   FalseQuorumStore,
@@ -49,7 +49,13 @@ export class RoomService {
     private readonly sessions: SessionService,
   ) {}
 
-  async createRoom(input: { readonly displayName: string; readonly password?: string }) {
+  async createRoom(input: {
+    readonly displayName: string;
+    readonly mode: MafiaMode;
+    readonly seatCount: number;
+    readonly password?: string;
+  }) {
+    presetForMode(input.mode, input.seatCount);
     const roomId = randomUUID();
     const playerId = randomUUID();
     const player: RoomMemberRecord = {
@@ -63,6 +69,8 @@ export class RoomService {
       roomId,
       code: createRoomCode(),
       hostPlayerId: playerId,
+      mode: input.mode,
+      seatCount: input.seatCount,
       status: "lobby",
       passwordHash: input.password === undefined ? null : await hashPassword(input.password),
       members: [player],
@@ -84,7 +92,12 @@ export class RoomService {
       (room?.passwordHash !== undefined &&
         input.password !== undefined &&
         (await passwordMatches(input.password, room.passwordHash)));
-    if (room === null || room.status !== "lobby" || room.members.length >= 6 || !passwordValid) {
+    if (
+      room === null ||
+      room.status !== "lobby" ||
+      room.members.length >= room.seatCount ||
+      !passwordValid
+    ) {
       throw new Error("ROOM_UNAVAILABLE");
     }
 
@@ -93,7 +106,7 @@ export class RoomService {
       if (
         current.code !== input.roomCode ||
         current.status !== "lobby" ||
-        current.members.length >= 6
+        current.members.length >= current.seatCount
       ) {
         throw new Error("ROOM_UNAVAILABLE");
       }
@@ -130,25 +143,27 @@ export class RoomService {
     });
   }
 
-  async fillOneBotSeat(token: string): Promise<RoomRecord> {
+  async fillEmptySeats(token: string): Promise<RoomRecord> {
     const session = await this.sessions.resumeSession(token);
     return this.store.mutateRoom(session.roomId, (room) => {
       if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
-      if (
-        room.status !== "lobby" ||
-        room.members.length !== 5 ||
-        room.members.some((member) => member.controller === "bot")
-      ) {
+      if (room.status !== "lobby" || room.members.length >= room.seatCount) {
         throw new Error("ROOM_UNAVAILABLE");
       }
-      const bot: RoomMemberRecord = {
-        playerId: randomUUID(),
-        displayName: "Fallback",
-        seat: 5,
-        ready: true,
-        controller: "bot",
-      };
-      return { ...room, members: [...room.members, bot] };
+      const bots = Array.from(
+        { length: room.seatCount - room.members.length },
+        (_, index): RoomMemberRecord => {
+          const seat = room.members.length + index;
+          return {
+            playerId: randomUUID(),
+            displayName: `Bot ${String(seat + 1).padStart(2, "0")}`,
+            seat,
+            ready: true,
+            controller: "bot",
+          };
+        },
+      );
+      return { ...room, members: [...room.members, ...bots] };
     });
   }
 
@@ -160,15 +175,16 @@ export class RoomService {
       if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
       if (
         room.status !== "lobby" ||
-        room.members.length !== 6 ||
+        room.members.length !== room.seatCount ||
         room.members.some((member) => !member.ready)
       ) {
         throw new Error("PLAYERS_NOT_READY");
       }
 
       const gameId = randomUUID();
-      const state = createClassicMafiaGame({
+      const state = createMafiaGame({
         gameId,
+        mode: room.mode,
         playerIds: room.members.map((member) => member.playerId),
         seed: randomBytes(32).toString("hex"),
       });

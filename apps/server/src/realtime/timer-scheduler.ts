@@ -21,6 +21,7 @@ interface ScheduledTimer {
   readonly generation: symbol;
   readonly handle: unknown;
   readonly deadline: string;
+  readonly durationMs: number;
   readonly revision: number;
 }
 
@@ -50,12 +51,17 @@ export class TimerScheduler {
       this.timers.delete(gameId);
       void this.dependencies.onExpire({ gameId, revision: current.revision });
     }, delay);
-    this.timers.set(gameId, { generation, handle, deadline, revision });
+    this.timers.set(gameId, { generation, handle, deadline, durationMs: delay, revision });
     return deadline;
   }
 
   getDeadline(gameId: string): string | null {
     return this.timers.get(gameId)?.deadline ?? null;
+  }
+
+  getDurationSeconds(gameId: string): number | null {
+    const durationMs = this.timers.get(gameId)?.durationMs;
+    return durationMs === undefined ? null : durationMs / 1_000;
   }
 
   updateRevision(gameId: string, revision: number): void {

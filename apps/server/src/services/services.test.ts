@@ -16,7 +16,11 @@ function createHarness() {
 
 async function createFullHumanRoom() {
   const harness = createHarness();
-  const host = await harness.rooms.createRoom({ displayName: "Host" });
+  const host = await harness.rooms.createRoom({
+    displayName: "Host",
+    mode: "classic",
+    seatCount: 6,
+  });
   const members = [host];
   for (let seat = 2; seat <= 6; seat += 1) {
     members.push(
@@ -33,9 +37,13 @@ async function createFullHumanRoom() {
 }
 
 describe("room and session services", () => {
-  test("allocates exactly six seats and stores only session token digests", async () => {
+  test("allocates the selected number of seats and stores only session token digests", async () => {
     const { rooms, sessions, store } = createHarness();
-    const host = await rooms.createRoom({ displayName: "Host" });
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "extended",
+      seatCount: 8,
+    });
 
     expect(await sessions.resumeSession(host.sessionToken)).toMatchObject({
       playerId: host.player.playerId,
@@ -43,7 +51,8 @@ describe("room and session services", () => {
     });
     expect(JSON.stringify(store.snapshot())).not.toContain(host.sessionToken);
 
-    for (let seat = 2; seat <= 6; seat += 1) {
+    expect(host.room).toMatchObject({ mode: "extended", seatCount: 8 });
+    for (let seat = 2; seat <= 8; seat += 1) {
       const joined = await rooms.joinRoom({
         roomCode: host.room.code,
         displayName: `Player ${seat}`,
@@ -52,13 +61,18 @@ describe("room and session services", () => {
     }
 
     await expect(
-      rooms.joinRoom({ roomCode: host.room.code, displayName: "Seventh" }),
+      rooms.joinRoom({ roomCode: host.room.code, displayName: "Ninth" }),
     ).rejects.toThrow("ROOM_UNAVAILABLE");
   });
 
   test("verifies an optional scrypt password without storing plaintext", async () => {
     const { rooms, store } = createHarness();
-    const host = await rooms.createRoom({ displayName: "Host", password: "quiet-room" });
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "classic",
+      seatCount: 6,
+      password: "quiet-room",
+    });
 
     await expect(
       rooms.joinRoom({
@@ -77,28 +91,46 @@ describe("room and session services", () => {
     expect(JSON.stringify(store.snapshot())).not.toContain("quiet-room");
   });
 
-  test("allows only the host to fill one bot seat and start a ready room", async () => {
+  test("allows only the host to fill every empty seat and start a solo room", async () => {
     const { rooms } = createHarness();
-    const host = await rooms.createRoom({ displayName: "Host" });
-    const members = [host];
-    for (let seat = 2; seat <= 5; seat += 1) {
-      members.push(
-        await rooms.joinRoom({ roomCode: host.room.code, displayName: `Player ${seat}` }),
-      );
-    }
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "classic",
+      seatCount: 6,
+    });
+    const guest = await rooms.joinRoom({ roomCode: host.room.code, displayName: "Guest" });
 
-    await expect(rooms.fillOneBotSeat(members[1]?.sessionToken ?? "")).rejects.toThrow(
-      "HOST_REQUIRED",
-    );
-    const filled = await rooms.fillOneBotSeat(host.sessionToken);
-    expect(filled.members.filter((member) => member.controller === "bot")).toHaveLength(1);
+    await expect(rooms.fillEmptySeats(guest.sessionToken)).rejects.toThrow("HOST_REQUIRED");
+    const filled = await rooms.fillEmptySeats(host.sessionToken);
+    expect(filled.members.filter((member) => member.controller === "bot")).toHaveLength(4);
+    expect(filled.members).toHaveLength(6);
 
-    for (const member of members) await rooms.setReady(member.sessionToken, true);
-    await expect(rooms.startGame(members[1]?.sessionToken ?? "")).rejects.toThrow("HOST_REQUIRED");
+    await rooms.setReady(host.sessionToken, true);
+    await rooms.setReady(guest.sessionToken, true);
+    await expect(rooms.startGame(guest.sessionToken)).rejects.toThrow("HOST_REQUIRED");
     await expect(rooms.startGame(host.sessionToken)).resolves.toMatchObject({
       room: { status: "active" },
-      game: { state: { phase: "role-reveal", revision: 0 } },
+      game: { state: { mode: "classic", phase: "role-reveal", revision: 0 } },
     });
+  });
+
+  test("fills a mixed ten-seat Extended room and starts the matching ruleset", async () => {
+    const { rooms } = createHarness();
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "extended",
+      seatCount: 10,
+    });
+    const second = await rooms.joinRoom({ roomCode: host.room.code, displayName: "Second" });
+    const third = await rooms.joinRoom({ roomCode: host.room.code, displayName: "Third" });
+    const filled = await rooms.fillEmptySeats(host.sessionToken);
+    expect(filled.members.filter((member) => member.controller === "bot")).toHaveLength(7);
+    for (const member of [host, second, third]) await rooms.setReady(member.sessionToken, true);
+
+    const started = await rooms.startGame(host.sessionToken);
+    expect(started.game.state).toMatchObject({ mode: "extended" });
+    expect(started.game.state.players).toHaveLength(10);
+    expect(started.game.state.players.some((player) => player.roleId === "bodyguard")).toBe(true);
   });
 
   test("creates exactly one game when the host starts concurrently", async () => {

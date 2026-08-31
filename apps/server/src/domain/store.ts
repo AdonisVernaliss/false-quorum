@@ -1,5 +1,5 @@
 import type { SequencedEvent } from "@false-quorum/engine";
-import type { MafiaEvent, MafiaGameState } from "@false-quorum/ruleset-mafia";
+import type { MafiaEvent, MafiaGameState, MafiaMode } from "@false-quorum/ruleset-mafia";
 
 export interface RoomMemberRecord {
   readonly playerId: string;
@@ -13,6 +13,8 @@ export interface RoomRecord {
   readonly roomId: string;
   readonly code: string;
   readonly hostPlayerId: string;
+  readonly mode: MafiaMode;
+  readonly seatCount: number;
   readonly status: "lobby" | "active";
   readonly passwordHash: string | null;
   readonly members: readonly RoomMemberRecord[];

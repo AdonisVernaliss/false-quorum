@@ -2,13 +2,39 @@ import { z } from "zod";
 
 import { ERROR_CODES } from "./errors.js";
 
-export const PROTOCOL_VERSION = 1 as const;
+export const PROTOCOL_VERSION = 2 as const;
 
 const protocolVersionSchema = z.literal(PROTOCOL_VERSION);
 const identifierSchema = z.uuid();
 const displayNameSchema = z.string().trim().min(1).max(32);
 const passwordSchema = z.string().min(8).max(128);
 const roomCodeSchema = z.string().regex(/^[A-Z2-9]{6}$/);
+const modeSchema = z.enum(["classic", "extended"]);
+const roleSchema = z.enum([
+  "civilian",
+  "mafia",
+  "doctor",
+  "commissioner",
+  "don",
+  "escort",
+  "maniac",
+  "bodyguard",
+  "lawyer",
+]);
+const factionSchema = z.enum(["town", "mafia", "maniac"]);
+const winnerSchema = z.enum(["town", "mafia", "maniac", "draw"]);
+const abilitySchema = z.enum([
+  "kill",
+  "protect",
+  "investigate",
+  "commissioner-shot",
+  "roleblock",
+  "serial-kill",
+  "find-commissioner",
+  "guard",
+  "defend",
+]);
+const phaseSchema = z.enum(["role-reveal", "night", "discussion", "voting", "ended"]);
 
 export const errorResponseSchema = z.object({ code: z.enum(ERROR_CODES) }).strict();
 
@@ -16,9 +42,20 @@ export const roomCreateSchema = z
   .object({
     protocolVersion: protocolVersionSchema,
     displayName: displayNameSchema,
+    mode: modeSchema,
+    seatCount: z.number().int().min(6).max(12),
     password: passwordSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.mode === "extended" && value.seatCount < 8) {
+      context.addIssue({
+        code: "custom",
+        path: ["seatCount"],
+        message: "Extended requires 8 seats",
+      });
+    }
+  });
 
 export const roomJoinSchema = z
   .object({
@@ -32,14 +69,13 @@ export const roomJoinSchema = z
 export const roomReadySchema = z
   .object({ protocolVersion: protocolVersionSchema, ready: z.boolean() })
   .strict();
-
 export const roomStartSchema = z.object({ protocolVersion: protocolVersionSchema }).strict();
 
 export const roomMemberSchema = z
   .object({
     playerId: identifierSchema,
     displayName: displayNameSchema,
-    seat: z.number().int().min(0).max(5),
+    seat: z.number().int().min(0).max(11),
     ready: z.boolean(),
     controller: z.enum(["human", "bot"]),
   })
@@ -50,33 +86,37 @@ export const roomSchema = z
     roomId: identifierSchema,
     code: roomCodeSchema,
     hostPlayerId: identifierSchema,
+    mode: modeSchema,
+    seatCount: z.number().int().min(6).max(12),
     status: z.enum(["lobby", "active"]),
     gameId: identifierSchema.nullable(),
-    members: z.array(roomMemberSchema).max(6),
+    members: z.array(roomMemberSchema).max(12),
   })
-  .strict();
+  .superRefine((value, context) => {
+    if (value.mode === "extended" && value.seatCount < 8) {
+      context.addIssue({
+        code: "custom",
+        path: ["seatCount"],
+        message: "Extended requires 8 seats",
+      });
+    }
+    if (value.members.length > value.seatCount) {
+      context.addIssue({ code: "custom", path: ["members"], message: "Too many members" });
+    }
+  });
 
 export const roomResponseSchema = z
   .object({ protocolVersion: protocolVersionSchema, room: roomSchema })
   .strict();
-
 export const sessionResponseSchema = z
-  .object({
-    protocolVersion: protocolVersionSchema,
-    playerId: identifierSchema,
-    room: roomSchema,
-  })
+  .object({ protocolVersion: protocolVersionSchema, playerId: identifierSchema, room: roomSchema })
   .strict();
 
 export const acknowledgeRoleCommandSchema = z
   .object({ type: z.literal("ACKNOWLEDGE_ROLE") })
   .strict();
 export const useAbilityCommandSchema = z
-  .object({
-    type: z.literal("USE_ABILITY"),
-    abilityId: z.enum(["kill", "protect", "investigate"]),
-    targetId: identifierSchema,
-  })
+  .object({ type: z.literal("USE_ABILITY"), abilityId: abilitySchema, targetId: identifierSchema })
   .strict();
 export const skipActionCommandSchema = z.object({ type: z.literal("SKIP_ACTION") }).strict();
 export const castVoteCommandSchema = z
@@ -112,7 +152,7 @@ export const chatMessageSchema = z
 export const publicPlayerSchema = z
   .object({
     playerId: identifierSchema,
-    seat: z.number().int().min(0).max(5),
+    seat: z.number().int().min(0).max(11),
     displayName: displayNameSchema,
     alive: z.boolean(),
     connected: z.boolean(),
@@ -122,17 +162,31 @@ export const publicPlayerSchema = z
 
 const privateRoleSchema = z
   .object({
-    roleId: z.enum(["civilian", "mafia", "doctor", "commissioner"]),
-    factionId: z.enum(["town", "mafia"]),
-    abilityId: z.enum(["kill", "protect", "investigate"]).nullable(),
+    roleId: roleSchema,
+    factionId: factionSchema,
+    abilityIds: z.array(abilitySchema),
+    allyIds: z.array(identifierSchema),
   })
   .strict();
 
-const investigationSchema = z
+const privateResultSchema = z
   .object({
     round: z.number().int().positive(),
+    abilityId: z.enum(["investigate", "find-commissioner"]),
     targetId: identifierSchema,
-    result: z.enum(["MAFIA", "NOT_MAFIA"]),
+    result: z.enum(["THREAT", "NOT_THREAT", "COMMISSIONER", "NOT_COMMISSIONER"]),
+  })
+  .strict();
+
+const publicEventSchema = z
+  .object({
+    revision: z.number().int().nonnegative(),
+    round: z.number().int().positive(),
+    kind: z.enum(["phase-start", "night-result", "vote-result", "game-ended"]),
+    phase: phaseSchema.optional(),
+    playerIds: z.array(identifierSchema).optional(),
+    outcome: z.enum(["eliminated", "protected", "tie", "no-votes"]).optional(),
+    winner: winnerSchema.optional(),
   })
   .strict();
 
@@ -141,26 +195,24 @@ export const playerProjectionSchema = z
     protocolVersion: protocolVersionSchema,
     gameId: identifierSchema,
     revision: z.number().int().nonnegative(),
+    mode: modeSchema,
     status: z.enum(["active", "ended"]),
-    phase: z.enum(["role-reveal", "night", "discussion", "voting", "ended"]),
+    phase: phaseSchema,
     round: z.number().int().positive(),
     phaseEndsAt: z.string().datetime().nullable(),
+    phaseDurationSeconds: z.number().positive().nullable(),
     self: publicPlayerSchema,
-    players: z.array(publicPlayerSchema).length(6),
+    players: z.array(publicPlayerSchema).min(6).max(12),
     privateRole: privateRoleSchema.nullable(),
-    investigations: z.array(investigationSchema),
+    privateResults: z.array(privateResultSchema),
+    nightActionStatus: z.enum(["pending", "submitted", "skipped", "not-required"]).nullable(),
+    votes: z.record(identifierSchema, identifierSchema),
+    publicEvents: z.array(publicEventSchema),
     allowedCommands: z.array(gameCommandSchema),
     result: z
       .object({
-        winner: z.enum(["town", "mafia"]),
-        roles: z.array(
-          z
-            .object({
-              playerId: identifierSchema,
-              roleId: z.enum(["civilian", "mafia", "doctor", "commissioner"]),
-            })
-            .strict(),
-        ),
+        winner: winnerSchema,
+        roles: z.array(z.object({ playerId: identifierSchema, roleId: roleSchema }).strict()),
       })
       .strict()
       .nullable(),

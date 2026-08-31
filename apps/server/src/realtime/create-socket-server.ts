@@ -7,6 +7,7 @@ import {
   gameCommandEnvelopeSchema,
   chatMessageSchema,
   playerProjectionSchema,
+  PROTOCOL_VERSION,
   type ClientToServerEvents,
   type CommandAck,
   type PlayerProjectionDto,
@@ -125,9 +126,10 @@ export function createSocketServer(
       connected: activeControllers.has(player.playerId),
     }));
     const dto = {
-      protocolVersion: 1 as const,
+      protocolVersion: PROTOCOL_VERSION,
       ...projection,
       phaseEndsAt: timers.getDeadline(game.gameId),
+      phaseDurationSeconds: timers.getDurationSeconds(game.gameId),
       self: players.find((player) => player.playerId === playerId),
       players,
       allowedCommands: engine.getAllowedCommands(game.state, playerId),
@@ -177,7 +179,7 @@ export function createSocketServer(
   }
 
   async function runBotTurns(gameId: string): Promise<void> {
-    for (let turn = 0; turn < 8; turn += 1) {
+    for (let turn = 0; turn < 64; turn += 1) {
       const { game, room } = await loadContext(gameId);
       if (game.state.status === "ended") return;
       const bot = room.members.find(

@@ -15,6 +15,8 @@ interface RoomRow extends QueryResultRow {
   readonly room_id: string;
   readonly code: string;
   readonly host_player_id: string;
+  readonly mode: RoomRecord["mode"];
+  readonly seat_count: number;
   readonly status: RoomRecord["status"];
   readonly password_hash: string | null;
   readonly game_id: string | null;
@@ -80,9 +82,18 @@ export class PostgresStore implements FalseQuorumStore {
       await client.query("BEGIN");
       await client.query(
         `INSERT INTO rooms
-          (room_id, code, host_player_id, status, password_hash, game_id)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [room.roomId, room.code, room.hostPlayerId, room.status, room.passwordHash, room.gameId],
+          (room_id, code, host_player_id, mode, seat_count, status, password_hash, game_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [
+          room.roomId,
+          room.code,
+          room.hostPlayerId,
+          room.mode,
+          room.seatCount,
+          room.status,
+          room.passwordHash,
+          room.gameId,
+        ],
       );
       await writeMemberships(client, room);
       await client.query("COMMIT");
@@ -108,10 +119,19 @@ export class PostgresStore implements FalseQuorumStore {
       await client.query("BEGIN");
       const updated = await client.query(
         `UPDATE rooms
-         SET code = $2, host_player_id = $3, status = $4, password_hash = $5,
-             game_id = $6, updated_at = now()
+         SET code = $2, host_player_id = $3, mode = $4, seat_count = $5,
+             status = $6, password_hash = $7, game_id = $8, updated_at = now()
          WHERE room_id = $1`,
-        [room.roomId, room.code, room.hostPlayerId, room.status, room.passwordHash, room.gameId],
+        [
+          room.roomId,
+          room.code,
+          room.hostPlayerId,
+          room.mode,
+          room.seatCount,
+          room.status,
+          room.passwordHash,
+          room.gameId,
+        ],
       );
       if (updated.rowCount !== 1) throw new Error("ROOM_NOT_FOUND");
       await writeMemberships(client, room);
@@ -129,7 +149,7 @@ export class PostgresStore implements FalseQuorumStore {
     try {
       await client.query("BEGIN");
       const roomResult = await client.query<RoomRow>(
-        `SELECT room_id, code, host_player_id, status, password_hash, game_id
+        `SELECT room_id, code, host_player_id, mode, seat_count, status, password_hash, game_id
          FROM rooms WHERE room_id = $1 FOR UPDATE`,
         [roomId],
       );
@@ -144,6 +164,8 @@ export class PostgresStore implements FalseQuorumStore {
         roomId: room.room_id,
         code: room.code,
         hostPlayerId: room.host_player_id,
+        mode: room.mode,
+        seatCount: room.seat_count,
         status: room.status,
         passwordHash: room.password_hash,
         gameId: room.game_id,
@@ -158,13 +180,15 @@ export class PostgresStore implements FalseQuorumStore {
       const updated = mutate(current);
       await client.query(
         `UPDATE rooms
-         SET code = $2, host_player_id = $3, status = $4, password_hash = $5,
-             game_id = $6, updated_at = now()
+         SET code = $2, host_player_id = $3, mode = $4, seat_count = $5,
+             status = $6, password_hash = $7, game_id = $8, updated_at = now()
          WHERE room_id = $1`,
         [
           updated.roomId,
           updated.code,
           updated.hostPlayerId,
+          updated.mode,
+          updated.seatCount,
           updated.status,
           updated.passwordHash,
           updated.gameId,
@@ -189,7 +213,7 @@ export class PostgresStore implements FalseQuorumStore {
     try {
       await client.query("BEGIN");
       const roomResult = await client.query<RoomRow>(
-        `SELECT room_id, code, host_player_id, status, password_hash, game_id
+        `SELECT room_id, code, host_player_id, mode, seat_count, status, password_hash, game_id
          FROM rooms WHERE room_id = $1 FOR UPDATE`,
         [roomId],
       );
@@ -204,6 +228,8 @@ export class PostgresStore implements FalseQuorumStore {
         roomId: room.room_id,
         code: room.code,
         hostPlayerId: room.host_player_id,
+        mode: room.mode,
+        seatCount: room.seat_count,
         status: room.status,
         passwordHash: room.password_hash,
         gameId: room.game_id,
@@ -430,7 +456,7 @@ export class PostgresStore implements FalseQuorumStore {
 
   private async readRoom(column: "room_id" | "code", value: string): Promise<RoomRecord | null> {
     const roomResult = await this.pool.query<RoomRow>(
-      `SELECT room_id, code, host_player_id, status, password_hash, game_id
+      `SELECT room_id, code, host_player_id, mode, seat_count, status, password_hash, game_id
        FROM rooms WHERE ${column} = $1`,
       [value],
     );
@@ -445,6 +471,8 @@ export class PostgresStore implements FalseQuorumStore {
       roomId: room.room_id,
       code: room.code,
       hostPlayerId: room.host_player_id,
+      mode: room.mode,
+      seatCount: room.seat_count,
       status: room.status,
       passwordHash: room.password_hash,
       gameId: room.game_id,

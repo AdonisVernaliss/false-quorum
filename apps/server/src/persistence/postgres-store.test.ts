@@ -36,6 +36,8 @@ describeDatabase("PostgresStore", () => {
       roomId,
       code: "QRM742",
       hostPlayerId: playerIds[0] ?? "",
+      mode: "classic",
+      seatCount: 6,
       status: "lobby",
       passwordHash: null,
       members: playerIds.map((playerId, seat) => ({
@@ -133,7 +135,11 @@ describeDatabase("PostgresStore", () => {
   test("preserves every player when five joins arrive concurrently", async () => {
     const sessions = new SessionService(store);
     const rooms = new RoomService(store, sessions);
-    const host = await rooms.createRoom({ displayName: "Concurrent Host" });
+    const host = await rooms.createRoom({
+      displayName: "Concurrent Host",
+      mode: "classic",
+      seatCount: 6,
+    });
 
     const joined = await Promise.all(
       ["One", "Two", "Three", "Four", "Five"].map((displayName) =>
@@ -156,7 +162,11 @@ describeDatabase("PostgresStore", () => {
   test("preserves every ready flag when players update concurrently", async () => {
     const sessions = new SessionService(store);
     const rooms = new RoomService(store, sessions);
-    const host = await rooms.createRoom({ displayName: "Ready Host" });
+    const host = await rooms.createRoom({
+      displayName: "Ready Host",
+      mode: "classic",
+      seatCount: 6,
+    });
     const players = [host];
     for (const displayName of ["Ready 2", "Ready 3", "Ready 4", "Ready 5", "Ready 6"]) {
       players.push(await rooms.joinRoom({ roomCode: host.room.code, displayName }));

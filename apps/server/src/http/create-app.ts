@@ -3,6 +3,7 @@ import {
   roomJoinSchema,
   roomReadySchema,
   roomStartSchema,
+  PROTOCOL_VERSION,
 } from "@false-quorum/protocol";
 import express, { type Express, type Request } from "express";
 import { resolve } from "node:path";
@@ -37,6 +38,8 @@ function publicRoom(room: RoomRecord) {
     roomId: room.roomId,
     code: room.code,
     hostPlayerId: room.hostPlayerId,
+    mode: room.mode,
+    seatCount: room.seatCount,
     status: room.status,
     gameId: room.gameId,
     members: room.members,
@@ -68,13 +71,14 @@ export function createApp(dependencies: CreateAppDependencies): Express {
 
   app.post("/api/rooms", roomAttemptLimit, async (request, response) => {
     const input = roomCreateSchema.parse(request.body);
-    const access = await dependencies.rooms.createRoom(
-      input.password === undefined
-        ? { displayName: input.displayName }
-        : { displayName: input.displayName, password: input.password },
-    );
+    const access = await dependencies.rooms.createRoom({
+      displayName: input.displayName,
+      mode: input.mode,
+      seatCount: input.seatCount,
+      ...(input.password === undefined ? {} : { password: input.password }),
+    });
     setSessionCookie(response, access.sessionToken, sessionCookie);
-    response.status(201).json({ protocolVersion: 1, room: publicRoom(access.room) });
+    response.status(201).json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(access.room) });
   });
 
   app.post("/api/rooms/join", roomAttemptLimit, async (request, response) => {
@@ -89,7 +93,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
           },
     );
     setSessionCookie(response, access.sessionToken, sessionCookie);
-    response.json({ protocolVersion: 1, room: publicRoom(access.room) });
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(access.room) });
   });
 
   app.post("/api/rooms/:code/ready", async (request, response) => {
@@ -99,15 +103,15 @@ export function createApp(dependencies: CreateAppDependencies): Express {
     const room = await dependencies.store.getRoomById(session.roomId);
     if (room === null || room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
     const updated = await dependencies.rooms.setReady(token, input.ready);
-    response.json({ protocolVersion: 1, room: publicRoom(updated) });
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(updated) });
   });
 
   app.post("/api/rooms/:code/fill", async (request, response) => {
     roomStartSchema.parse(request.body);
     const token = requireToken(request, sessionCookie.name);
-    const updated = await dependencies.rooms.fillOneBotSeat(token);
+    const updated = await dependencies.rooms.fillEmptySeats(token);
     if (updated.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
-    response.json({ protocolVersion: 1, room: publicRoom(updated) });
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(updated) });
   });
 
   app.post("/api/rooms/:code/start", async (request, response) => {
@@ -117,7 +121,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
     if (started.room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
     await dependencies.onGameStarted?.(started.game.gameId);
     response.json({
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       room: publicRoom(started.room),
       gameId: started.game.gameId,
     });
@@ -130,7 +134,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
     const room = await dependencies.store.getRoomById(session.roomId);
     if (room === null) throw new Error("ROOM_UNAVAILABLE");
     response.json({
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       playerId: session.playerId,
       room: publicRoom(room),
     });
