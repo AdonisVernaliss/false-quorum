@@ -1,30 +1,43 @@
 # False Quorum
 
-False Quorum is an authoritative social-deduction game engine and web application. The first
-ruleset is Classic Mafia for six seats with private rooms, hidden player projections,
-server-controlled phases, reconnect, and deterministic automated seats.
+False Quorum is an authoritative multiplayer platform for social-deduction games. Mafia is the
+first ruleset. The engine, rooms, sessions, reconnect, persistence and player-specific projections
+are separated from Mafia rules so additional rulesets can be introduced without replacing the
+multiplayer foundation.
 
-## Included vertical slice
+## Current Mafia ruleset
 
-- six-seat Classic Mafia with Civilian, Mafia, Doctor, and Commissioner;
-- six human players, or five human players with one deterministic fallback seat;
-- private rooms with optional passwords, guest sessions, ready state, and host-controlled start;
-- authoritative server timers, voting, reconnect, discussion chat, event history, and replay;
-- player-specific projections that keep roles and investigations private;
-- English, Russian, and German mobile-first interface.
-
-Other games, wider automated-seat combinations, public matchmaking, voice, local hosting, and
-pass-and-play are outside this slice.
+- private rooms for 6–12 seats;
+- human-only, solo and mixed rooms with host-controlled empty-seat fill;
+- Classic mode with Civilian, Mafia, Doctor and Commissioner;
+- Extended mode with Don, Escort, Maniac, Bodyguard and Lawyer as the table grows;
+- Commissioner investigation or one shot per game;
+- Doctor protection of self or another player, without repeating the same target on consecutive
+  nights;
+- server-controlled phases and timers, reconnect, public voting records and discussion chat;
+- deterministic commands and events with persisted snapshots and replay-ready history;
+- projections that reveal each hidden role and private result only to its owner;
+- English, Russian and German mobile-first interface.
 
 ## Requirements
 
-- Node.js 22.13 or newer
-- npm 10 or newer
-- PostgreSQL 16 for server integration tests and production
+- Node.js 22.13 or newer;
+- npm 10 or newer;
+- PostgreSQL 14 or newer.
 
-## Development
+## Local start
+
+PostgreSQL must be running before the application starts. On macOS with the Homebrew PostgreSQL 14
+service:
 
 ```bash
+brew services start postgresql@14
+```
+
+First-time setup:
+
+```bash
+cd /path/to/false-quorum
 npm install
 createdb false_quorum
 cp .env.local.example .env.local
@@ -32,34 +45,48 @@ npm run build
 npm run start:local
 ```
 
-Open `http://localhost:3000`. PostgreSQL must be running before the server starts. The server
-applies migrations automatically and serves both the web client and WebSocket endpoint from the
-same port.
+Replace the placeholder `SESSION_SECRET` in `.env.local` with a private random value of at least 32
+characters. If the database and `.env.local` already exist, the normal start is:
 
-For a second device on the same network, replace `localhost` in `PUBLIC_APP_URL` with the host
-computer's LAN address and add that exact origin to `ALLOWED_ORIGINS`, then rebuild and restart.
-Open the same address on both devices. Development sessions support plain HTTP; production requires
-HTTPS.
+```bash
+npm run build
+npm run start:local
+```
 
-Run the complete validation suite with:
+Open `http://localhost:3000`. The server applies database migrations automatically and serves the
+web client and WebSocket endpoint from the same port. Use `npm run start:local`; the lower-level
+server workspace command does not load `.env.local` automatically.
+
+For access from another device on the same trusted network, set `PUBLIC_APP_URL` to the host
+computer's LAN address, add the same origin to `ALLOWED_ORIGINS`, rebuild and restart. Production
+deployment requires HTTPS.
+
+## Validation
+
+Create a dedicated test database once:
 
 ```bash
 createdb false_quorum_test
+```
+
+Run the complete validation suite:
+
+```bash
 DATABASE_URL=postgresql://127.0.0.1:5432/false_quorum_test npm run verify
 ```
 
-The PostgreSQL integration test clears its target tables. Always use a dedicated test database;
-never point it at the local game database. Without `DATABASE_URL`, that integration test is skipped.
+The PostgreSQL integration test clears its target tables. Never point it at the local game database.
+Without `DATABASE_URL`, that integration test is skipped.
 
 ## Repository layout
 
 - `packages/engine`: pure deterministic command/event engine and replay;
-- `packages/ruleset-mafia`: Mafia state, commands, roles, phases, projections, and win conditions;
-- `packages/protocol`: validated protocol v1 DTOs and Socket.IO contracts;
-- `packages/bots`: deterministic restricted-information fallback controller;
-- `apps/server`: rooms, sessions, persistence, timers, sockets, and authoritative orchestration;
+- `packages/ruleset-mafia`: Mafia modes, roles, abilities, phases, projections and win conditions;
+- `packages/protocol`: validated protocol v2 DTOs and Socket.IO contracts;
+- `packages/bots`: deterministic restricted-information automated-seat controller;
+- `apps/server`: rooms, sessions, persistence, timers, sockets and authoritative orchestration;
 - `apps/web`: localized React client;
-- `db/migrations`: PostgreSQL schema.
+- `db/migrations`: PostgreSQL schema;
+- `docs`: architecture, threat model and deployment constraints.
 
-The architecture decision, threat model, and single-instance deployment contract are under
-`docs/`.
+Dedicated LAN mode and pass-and-play are not implemented yet.
