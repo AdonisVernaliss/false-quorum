@@ -3,7 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 
 import type { PlayerProjectionDto, RoomDto } from "@false-quorum/protocol";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { App } from "./App.js";
@@ -22,6 +22,8 @@ const room: RoomDto = {
   roomId: "018f6f4e-7b1b-7a6d-8f9e-44e55f20c249",
   code: "QRM742",
   hostPlayerId: ids[0],
+  mode: "classic",
+  seatCount: 6,
   status: "active",
   gameId,
   members: ids.map((playerId, seat) => ({
@@ -45,17 +47,22 @@ function projection(overrides: Partial<PlayerProjectionDto> = {}): PlayerProject
   const self = players[0];
   if (self === undefined) throw new Error("Missing projection player");
   return {
-    protocolVersion: 1,
+    protocolVersion: 2,
     gameId,
     revision: 7,
+    mode: "classic",
     status: "active",
     phase: "role-reveal",
     round: 1,
     phaseEndsAt: null,
+    phaseDurationSeconds: null,
     self,
     players,
-    privateRole: { roleId: "doctor", factionId: "town", abilityId: "protect" },
-    investigations: [],
+    privateRole: { roleId: "doctor", factionId: "town", abilityIds: ["protect"], allyIds: [] },
+    privateResults: [],
+    nightActionStatus: null,
+    votes: {},
+    publicEvents: [{ revision: 0, round: 1, kind: "phase-start", phase: "role-reveal" }],
     allowedCommands: [{ type: "ACKNOWLEDGE_ROLE" }],
     result: null,
     ...overrides,
@@ -94,15 +101,15 @@ describe("False Quorum App", () => {
   test("renders phase, server timer state, table, and only allowed actions", () => {
     const voting = projection({
       phase: "voting",
-      privateRole: { roleId: "civilian", factionId: "town", abilityId: null },
+      privateRole: { roleId: "civilian", factionId: "town", abilityIds: [], allyIds: [] },
       allowedCommands: [{ type: "CAST_VOTE", targetId: ids[1] }],
     });
     render(<App initialRoom={room} initialProjection={voting} />);
 
-    expect(screen.getByText("Voting")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Voting", level: 1 })).toBeVisible();
     expect(screen.getByText("Waiting for server deadline")).toBeVisible();
-    expect(screen.getByText("Player 2")).toBeVisible();
-    expect(screen.getByRole("button", { name: "Vote: Player 2" })).toBeVisible();
+    expect(screen.getAllByText("Player 2").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Vote" })).toBeVisible();
     expect(document.body.textContent).not.toContain("doctor");
     expect(document.body.textContent).not.toContain("commissioner");
     expect(document.body.textContent).not.toContain("seed");
@@ -116,7 +123,53 @@ describe("False Quorum App", () => {
         initialConnected={false}
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting");
+    expect(screen.getByText("Reconnecting")).toBeVisible();
+  });
+
+  test("shows an immediate, visible vote selection and the public tally", () => {
+    const voting = projection({
+      phase: "voting",
+      privateRole: { roleId: "civilian", factionId: "town", abilityIds: [], allyIds: [] },
+      allowedCommands: [{ type: "CAST_VOTE", targetId: ids[1] }],
+      votes: { [ids[2]]: ids[1] },
+      publicEvents: [
+        { revision: 0, round: 1, kind: "phase-start", phase: "role-reveal" },
+        { revision: 6, round: 1, kind: "phase-start", phase: "voting" },
+      ],
+    });
+    render(<App initialRoom={room} initialProjection={voting} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Vote" }));
+
+    expect(screen.getByText("Your vote").parentElement).toHaveTextContent("Player 2");
+    expect(screen.getByRole("button", { name: "Change vote" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    const voteRecord = screen.getByText("Your vote").closest("section");
+    if (voteRecord === null) throw new Error("Missing vote record");
+    const playerThree = within(voteRecord).getByText("Player 3");
+    expect(playerThree.closest("li")).toHaveTextContent("Player 2");
+  });
+
+  test("announces the new phase together with the previous global outcome", () => {
+    render(
+      <App
+        initialRoom={room}
+        initialProjection={projection({
+          phase: "discussion",
+          allowedCommands: [],
+          publicEvents: [
+            { revision: 0, round: 1, kind: "phase-start", phase: "role-reveal" },
+            { revision: 6, round: 1, kind: "night-result", playerIds: [] },
+            { revision: 7, round: 1, kind: "phase-start", phase: "discussion" },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Discussion", level: 2 })).toBeVisible();
+    expect(screen.getAllByText("The night passed without a death.").length).toBeGreaterThan(0);
   });
 
   test("keeps a chat draft and explains when the server rejects it", async () => {

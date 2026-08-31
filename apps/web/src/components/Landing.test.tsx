@@ -40,4 +40,30 @@ describe("Landing", () => {
 
     expect(submittedCode).toBe("QRM742");
   });
+
+  test("submits an Extended room only with a supported table size", () => {
+    let submitted: { mode: string; seatCount: number } | null = null;
+    render(
+      <Landing
+        t={(key) => translate("en", key)}
+        busy={false}
+        onCreate={(input) => {
+          submitted = input;
+          return Promise.resolve();
+        }}
+        onJoin={() => Promise.resolve()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Create private room" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Display name" }), {
+      target: { value: "Host" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Extended/ }));
+    const form = screen.getByRole("button", { name: "Create private room" }).closest("form");
+    if (form === null) throw new Error("Missing create form");
+    fireEvent.submit(form);
+
+    expect(submitted).toMatchObject({ mode: "extended", seatCount: 8 });
+  });
 });

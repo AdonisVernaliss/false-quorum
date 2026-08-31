@@ -137,7 +137,12 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
     }
   };
 
-  const create = (input: { displayName: string; password?: string }): Promise<void> =>
+  const create = (input: {
+    displayName: string;
+    mode: "classic" | "extended";
+    seatCount: number;
+    password?: string;
+  }): Promise<void> =>
     run(async () => {
       setRoom(await api.createRoom(input));
     });

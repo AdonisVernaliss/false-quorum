@@ -5,7 +5,12 @@ import type { TranslationKey } from "../i18n.js";
 interface LandingProps {
   readonly t: (key: TranslationKey) => string;
   readonly busy: boolean;
-  readonly onCreate: (input: { displayName: string; password?: string }) => Promise<void>;
+  readonly onCreate: (input: {
+    displayName: string;
+    mode: "classic" | "extended";
+    seatCount: number;
+    password?: string;
+  }) => Promise<void>;
   readonly onJoin: (input: {
     displayName: string;
     roomCode: string;
@@ -18,12 +23,19 @@ export function Landing({ t, busy, onCreate, onJoin }: LandingProps) {
   const [displayName, setDisplayName] = useState("");
   const [roomCode, setRoomCode] = useState("");
   const [password, setPassword] = useState("");
+  const [gameMode, setGameMode] = useState<"classic" | "extended">("classic");
+  const [seatCount, setSeatCount] = useState(6);
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
     const optionalPassword = password.length === 0 ? {} : { password };
     if (mode === "create") {
-      void onCreate({ displayName, ...optionalPassword });
+      void onCreate({
+        displayName: displayName.trim(),
+        mode: gameMode,
+        seatCount,
+        ...optionalPassword,
+      });
     } else if (mode === "join") {
       void onJoin({
         displayName: displayName.trim(),
@@ -68,6 +80,49 @@ export function Landing({ t, busy, onCreate, onJoin }: LandingProps) {
               onChange={(event) => setDisplayName(event.target.value)}
             />
           </label>
+          {mode === "create" ? (
+            <>
+              <fieldset className="mode-picker">
+                <legend>{t("mode")}</legend>
+                {(["classic", "extended"] as const).map((option) => (
+                  <button
+                    key={option}
+                    className={gameMode === option ? "selected" : ""}
+                    type="button"
+                    aria-pressed={gameMode === option}
+                    onClick={() => {
+                      setGameMode(option);
+                      if (option === "extended" && seatCount < 8) setSeatCount(8);
+                    }}
+                  >
+                    <strong>{t(option === "classic" ? "classicMode" : "extendedMode")}</strong>
+                    <small>
+                      {t(option === "classic" ? "classicDescription" : "extendedDescription")}
+                    </small>
+                  </button>
+                ))}
+              </fieldset>
+              <label>
+                {t("seatCount")}
+                <select
+                  value={seatCount}
+                  onChange={(event) => setSeatCount(Number(event.target.value))}
+                >
+                  {Array.from(
+                    { length: 13 - (gameMode === "classic" ? 6 : 8) },
+                    (_, index) => index + (gameMode === "classic" ? 6 : 8),
+                  ).map((count) => (
+                    <option key={count} value={count}>
+                      {count} {t("players")}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="role-preview">
+                {t("roleSet")}: {t(gameMode === "classic" ? "classicRoles" : "extendedRoles")}
+              </p>
+            </>
+          ) : null}
           {mode === "join" ? (
             <label>
               {t("roomCode")}

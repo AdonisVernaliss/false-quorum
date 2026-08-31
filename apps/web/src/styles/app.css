@@ -22,7 +22,8 @@ body {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -41,7 +42,8 @@ button:hover {
 }
 
 button:focus-visible,
-input:focus-visible {
+input:focus-visible,
+select:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 3px;
 }
@@ -58,7 +60,8 @@ button:disabled {
   opacity: 0.55;
 }
 
-input {
+input,
+select {
   width: 100%;
   min-height: 48px;
   border: 1px solid var(--line);
@@ -66,6 +69,26 @@ input {
   padding: 0.75rem;
   color: var(--ink);
   background: var(--paper-raised);
+}
+
+select {
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--gold) 50%),
+    linear-gradient(135deg, var(--gold) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 12px) 50%;
+  background-repeat: no-repeat;
+  background-size: 6px 6px;
+}
+
+button,
+strong,
+small,
+p,
+li {
+  overflow-wrap: anywhere;
 }
 
 h1,
@@ -162,6 +185,43 @@ h2 {
   letter-spacing: 0.04em;
 }
 
+.mode-picker {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  gap: 0.6rem;
+}
+
+.mode-picker legend {
+  margin-bottom: 0.5rem;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.mode-picker button {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  text-align: left;
+}
+
+.mode-picker button small,
+.role-preview,
+.room-rules {
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.mode-picker button.selected {
+  border-color: var(--gold);
+  background: rgb(194 165 107 / 8%);
+}
+
 .utility {
   position: fixed;
   z-index: 20;
@@ -229,16 +289,66 @@ h2 {
 }
 
 .seat-count,
-.timer {
+.timer-card time {
   color: var(--signal);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
 }
 
-.timer {
-  max-width: 12rem;
-  text-align: right;
+.phase-summary {
+  max-width: 38rem;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.timer-card {
+  display: grid;
+  width: min(12rem, 40vw);
+  flex: 0 0 auto;
+  gap: 0.35rem;
+  border: 1px solid var(--gold-soft);
+  padding: 0.7rem;
+  background: rgb(9 7 8 / 92%);
+}
+
+.timer-card > span,
+.timer-card small {
+  color: var(--muted);
+  font-size: 0.62rem;
+  line-height: 1.3;
+  text-transform: uppercase;
+}
+
+.timer-card time {
+  color: var(--gold);
+  font-size: 1.2rem;
+}
+
+.timer-track {
+  height: 3px;
+  overflow: hidden;
+  background: var(--line);
+}
+
+.timer-track span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform-origin: left;
+  background: var(--gold);
+  transition: transform 250ms linear;
+}
+
+.timer-card.urgent {
+  border-color: var(--danger);
+}
+
+.timer-card.urgent time,
+.timer-card.urgent .timer-track span {
+  color: #ff8792;
+  background: var(--danger);
 }
 
 .member-list {
@@ -322,6 +432,35 @@ h2 {
   text-transform: uppercase;
 }
 
+.phase-stage {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 1rem;
+  margin: 1rem 0;
+  border: 1px solid var(--gold-soft);
+  padding: 1rem;
+  background: linear-gradient(120deg, rgb(157 32 48 / 18%), transparent 60%), var(--paper-raised);
+  box-shadow: var(--shadow);
+}
+
+.phase-stage h2,
+.phase-stage p {
+  margin-bottom: 0.25rem;
+}
+
+.stage-number {
+  display: grid;
+  width: 3.5rem;
+  height: 3.5rem;
+  place-items: center;
+  border: 1px solid var(--signal);
+  border-radius: 50%;
+  color: var(--signal-ink);
+  background: var(--signal);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
 .panel {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -362,6 +501,81 @@ h2 {
   color: var(--muted);
 }
 
+.player.vote-selected {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+  background: rgb(50 39 31 / 94%);
+}
+
+.vote-control {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 0.4rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.55rem;
+}
+
+.vote-control span {
+  color: var(--gold-soft);
+  font-size: 0.68rem;
+}
+
+.vote-control button.selected {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.vote-record,
+.event-log {
+  margin: 1rem 0;
+}
+
+.vote-record > div {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.8rem;
+}
+
+.vote-record ol,
+.event-log ol,
+.private-list ul {
+  margin: 0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vote-record li,
+.event-log li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 0.55rem;
+  border-top: 1px solid var(--line);
+  padding: 0.6rem 0;
+  font-size: 0.8rem;
+}
+
+.event-log li {
+  grid-template-columns: 2rem minmax(0, 1fr);
+}
+
+.event-log li > span {
+  color: var(--gold-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.event-log li p {
+  margin: 0;
+}
+
+.private-list {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--line);
+  padding-top: 0.75rem;
+}
+
+.private-list p {
+  margin: 0.25rem 0 0;
+}
+
 .protocol .messages {
   max-height: 13rem;
   overflow-y: auto;
@@ -398,6 +612,49 @@ h2 {
   overflow-y: auto;
 }
 
+.ability-group {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.ability-group h3 {
+  margin: 0;
+  color: var(--gold);
+  font-family: var(--serif);
+  font-size: 1rem;
+  font-weight: 500;
+}
+
+.target-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.target-grid button {
+  min-width: 0;
+  padding-inline: 0.6rem;
+}
+
+.action-sheet > button {
+  width: 100%;
+}
+
+.action-status {
+  position: sticky;
+  z-index: 10;
+  bottom: max(0.5rem, env(safe-area-inset-bottom));
+  margin: 1rem 0;
+  border: 1px solid var(--success);
+  padding: 0.85rem 1rem;
+  color: #dce8d5;
+  background: rgb(36 48 31 / 94%);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(18px);
+  font-size: 0.82rem;
+}
+
 footer {
   padding: 2rem 0 1rem;
   color: var(--muted);
@@ -431,8 +688,10 @@ footer {
   }
 
   .phase-header,
-  .round,
+  .phase-stage,
   .table,
+  .vote-record,
+  .event-log,
   .game > footer {
     grid-column: 1;
   }
@@ -450,6 +709,36 @@ footer {
 
   .action-sheet {
     align-self: end;
+  }
+}
+
+@media (max-width: 479px) {
+  .phase-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .phase-header h1 {
+    font-size: clamp(2.4rem, 15vw, 3.7rem);
+  }
+
+  .timer-card {
+    width: 100%;
+  }
+
+  .table,
+  .target-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .phase-stage {
+    grid-template-columns: 2.8rem minmax(0, 1fr);
+    padding: 0.8rem;
+  }
+
+  .stage-number {
+    width: 2.8rem;
+    height: 2.8rem;
   }
 }
 

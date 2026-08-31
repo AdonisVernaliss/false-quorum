@@ -12,43 +12,146 @@ interface GameViewProps {
   readonly onChat: (message: string) => Promise<boolean>;
 }
 
-function commandLabel(
-  command: GameCommand,
-  projection: PlayerProjectionDto,
-  t: (key: TranslationKey) => string,
-): string {
-  if (command.type === "ACKNOWLEDGE_ROLE") return t("confirmRole");
-  if (command.type === "SKIP_ACTION") return t("skip");
-  const target = projection.players.find((player) => player.playerId === command.targetId);
-  const targetName = target?.displayName ?? t("target");
-  if (command.type === "CAST_VOTE") return `${t("vote")}: ${targetName}`;
-  return `${t(command.abilityId)}: ${targetName}`;
+function phaseKey(phase: PlayerProjectionDto["phase"]): TranslationKey {
+  return phase === "role-reveal" ? "roleReveal" : phase;
 }
 
-function useCountdown(deadline: string | null): string | null {
+function phaseIntroKey(phase: PlayerProjectionDto["phase"]): TranslationKey {
+  const keys: Record<PlayerProjectionDto["phase"], TranslationKey> = {
+    "role-reveal": "roleRevealIntro",
+    night: "nightIntro",
+    discussion: "discussionIntro",
+    voting: "votingIntro",
+    ended: "endedIntro",
+  };
+  return keys[phase];
+}
+
+function factionName(
+  faction: "town" | "mafia" | "maniac" | "draw",
+  t: (key: TranslationKey) => string,
+): string {
+  if (faction === "town" || faction === "mafia" || faction === "draw") return t(faction);
+  return t("maniacFaction");
+}
+
+function resultLabel(
+  result: PlayerProjectionDto["privateResults"][number]["result"],
+  t: (key: TranslationKey) => string,
+): string {
+  const keys: Record<typeof result, TranslationKey> = {
+    THREAT: "threat",
+    NOT_THREAT: "notThreat",
+    COMMISSIONER: "commissionerFound",
+    NOT_COMMISSIONER: "commissionerNotFound",
+  };
+  return t(keys[result]);
+}
+
+function roleMark(
+  roleId: PlayerProjectionDto["privateRole"] extends infer Role
+    ? Role extends { roleId: infer Id }
+      ? Id
+      : never
+    : never,
+): string {
+  const marks: Record<string, string> = {
+    bodyguard: "B",
+    civilian: "I",
+    commissioner: "C",
+    doctor: "+",
+    don: "D",
+    escort: "E",
+    lawyer: "L",
+    mafia: "M",
+    maniac: "X",
+  };
+  return marks[roleId] ?? "?";
+}
+
+function useCountdown(
+  deadline: string | null,
+  durationSeconds: number | null,
+): { label: string | null; progress: number; remaining: number | null; expired: boolean } {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
+    setNow(Date.now());
     if (deadline === null) return undefined;
-    const handle = window.setInterval(() => setNow(Date.now()), 1_000);
+    const handle = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(handle);
   }, [deadline]);
-  if (deadline === null) return null;
+  if (deadline === null) return { label: null, progress: 0, remaining: null, expired: false };
   const remaining = Math.max(0, Math.ceil((new Date(deadline).getTime() - now) / 1_000));
-  return `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`;
+  const progress =
+    durationSeconds === null ? 0 : Math.max(0, Math.min(1, remaining / durationSeconds));
+  return {
+    label: `${String(Math.floor(remaining / 60)).padStart(2, "0")}:${String(remaining % 60).padStart(2, "0")}`,
+    progress,
+    remaining,
+    expired: remaining === 0,
+  };
 }
 
 export function GameView({ projection, locale, t, messages, onCommand, onChat }: GameViewProps) {
   const [roleRevealed, setRoleRevealed] = useState(false);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
-  const countdown = useCountdown(projection.phaseEndsAt);
-  const phaseKey = projection.phase === "role-reveal" ? "roleReveal" : projection.phase;
-  const roleKey = projection.privateRole?.roleId;
-  const roleName = roleKey === undefined ? null : t(roleKey);
+  const [pendingCommand, setPendingCommand] = useState<string | null>(null);
+  const [optimisticVoteId, setOptimisticVoteId] = useState<string | null>(null);
+  const countdown = useCountdown(projection.phaseEndsAt, projection.phaseDurationSeconds);
   const playerNames = useMemo(
     () => new Map(projection.players.map((player) => [player.playerId, player.displayName])),
     [projection.players],
   );
+  const selectedVoteId = optimisticVoteId ?? projection.votes[projection.self.playerId] ?? null;
+  const allowedVoteIds = new Set(
+    projection.allowedCommands.flatMap((command) =>
+      command.type === "CAST_VOTE" ? [command.targetId] : [],
+    ),
+  );
+  const voteTotals = new Map<string, number>();
+  for (const targetId of Object.values(projection.votes)) {
+    voteTotals.set(targetId, (voteTotals.get(targetId) ?? 0) + 1);
+  }
+  const latestOutcome = [...projection.publicEvents]
+    .reverse()
+    .find((event) => event.kind === "night-result" || event.kind === "vote-result");
+
+  useEffect(() => {
+    setPendingCommand(null);
+    setOptimisticVoteId(null);
+  }, [projection.revision, projection.phase]);
+
+  const eventDescription = (event: PlayerProjectionDto["publicEvents"][number]): string => {
+    if (event.kind === "night-result") {
+      const names = (event.playerIds ?? []).map(
+        (playerId) => playerNames.get(playerId) ?? t("target"),
+      );
+      return names.length === 0 ? t("nightNoDeaths") : `${t("nightDeaths")} ${names.join(", ")}.`;
+    }
+    if (event.kind === "vote-result") {
+      if (event.outcome === "protected") return t("voteProtected");
+      if (event.outcome === "tie") return t("voteTie");
+      if (event.outcome === "no-votes") return t("voteNoVotes");
+      const name =
+        event.playerIds?.[0] === undefined ? t("target") : playerNames.get(event.playerIds[0]);
+      return `${name ?? t("target")} — ${t("eliminated")}.`;
+    }
+    if (event.kind === "game-ended") return t("gameEnded");
+    return `${t("phaseChanged")}: ${t(phaseKey(event.phase ?? projection.phase))}.`;
+  };
+
+  const submitCommand = (command: GameCommand): void => {
+    const key = JSON.stringify(command);
+    setPendingCommand(key);
+    if (command.type === "CAST_VOTE") setOptimisticVoteId(command.targetId);
+    void onCommand(command).finally(() => {
+      window.setTimeout(
+        () => setPendingCommand((current) => (current === key ? null : current)),
+        1_500,
+      );
+    });
+  };
 
   const submitChat = (event: FormEvent): void => {
     event.preventDefault();
@@ -70,7 +173,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         <div className="seal" aria-hidden="true">
           <span>FQ</span>
         </div>
-        <p>{t("tagline")}</p>
+        <p>{t("roleRevealIntro")}</p>
         <button className="primary" type="button" onClick={() => setRoleRevealed(true)}>
           {t("revealRole")}
         </button>
@@ -78,85 +181,174 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
     );
   }
 
+  const role = projection.privateRole;
+  const nightCommands = projection.allowedCommands.filter(
+    (command): command is Extract<GameCommand, { type: "USE_ABILITY" }> =>
+      command.type === "USE_ABILITY",
+  );
+  const abilityIds = [...new Set(nightCommands.map((command) => command.abilityId))];
+  const skipCommand = projection.allowedCommands.find((command) => command.type === "SKIP_ACTION");
+  const acknowledgeCommand = projection.allowedCommands.find(
+    (command) => command.type === "ACKNOWLEDGE_ROLE",
+  );
+
   return (
     <main className={`game shell phase-${projection.phase}`}>
       <header className="phase-header">
         <div>
           <p className="eyebrow">{t("phase")}</p>
-          <h1>{t(phaseKey)}</h1>
+          <h1>{t(phaseKey(projection.phase))}</h1>
+          <p className="phase-summary">{t(phaseIntroKey(projection.phase))}</p>
         </div>
-        <div className="timer" aria-label={t("phase")}>
-          {countdown ?? t("waitingDeadline")}
+        <div
+          className={`timer-card ${countdown.remaining !== null && countdown.remaining <= 10 ? "urgent" : ""}`}
+          aria-live="polite"
+        >
+          <span>{t("timeRemaining")}</span>
+          <time>{countdown.expired ? "00:00" : (countdown.label ?? "—")}</time>
+          <div className="timer-track" aria-hidden="true">
+            <span style={{ transform: `scaleX(${countdown.progress})` }} />
+          </div>
+          <small>
+            {countdown.expired
+              ? t("confirmingPhase")
+              : countdown.label === null
+                ? t("waitingDeadline")
+                : ""}
+          </small>
         </div>
       </header>
-      <p className="round">
-        {t("round")} {projection.round}
-      </p>
 
-      {roleName === null ? null : (
-        <section className={`dossier panel role-${roleKey ?? "unknown"}`}>
+      <section
+        className="phase-stage"
+        aria-live="assertive"
+        key={`${projection.phase}:${projection.round}`}
+      >
+        <div className="stage-number">{String(projection.round).padStart(2, "0")}</div>
+        <div>
+          <p className="eyebrow">
+            {t("round")} {projection.round}
+          </p>
+          <h2>{t(phaseKey(projection.phase))}</h2>
+          {latestOutcome === undefined ? null : <p>{eventDescription(latestOutcome)}</p>}
+        </div>
+      </section>
+
+      {role === null ? null : (
+        <section className={`dossier panel role-${role.roleId}`}>
           <div className="role-mark" aria-hidden="true">
-            {roleKey === "commissioner"
-              ? "C"
-              : roleKey === "doctor"
-                ? "+"
-                : roleKey === "mafia"
-                  ? "M"
-                  : "I"}
+            {roleMark(role.roleId)}
           </div>
           <div>
             <p className="eyebrow">{t("dossier")}</p>
-            <h2>{roleName}</h2>
+            <h2>{t(role.roleId)}</h2>
             <p className="faction">
-              {projection.privateRole?.factionId === "town" ? t("town") : t("mafia")}
+              {role.factionId === "maniac" ? t("maniacFaction") : t(role.factionId)}
             </p>
           </div>
-          {projection.investigations.length === 0 ? (
-            <small>{t("noInvestigation")}</small>
-          ) : (
-            <ul>
-              {projection.investigations.map((record) => (
-                <li key={`${record.round}:${record.targetId}`}>
-                  {playerNames.get(record.targetId)} — {record.result}
-                </li>
-              ))}
-            </ul>
+          {role.allyIds.length === 0 ? null : (
+            <div className="private-list">
+              <strong>{t("allies")}</strong>
+              <p>{role.allyIds.map((playerId) => playerNames.get(playerId)).join(", ")}</p>
+            </div>
           )}
+          <div className="private-list">
+            {projection.privateResults.length === 0 ? (
+              <small>{t("noPrivateResults")}</small>
+            ) : (
+              <ul>
+                {projection.privateResults.map((record) => (
+                  <li key={`${record.round}:${record.abilityId}:${record.targetId}`}>
+                    {playerNames.get(record.targetId)} — {resultLabel(record.result, t)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </section>
       )}
 
       <section className="table panel" aria-label={t("table")}>
-        {projection.players.map((player) => (
-          <article
-            className={[
-              "player",
-              player.alive ? "" : "dead",
-              player.connected ? "connected" : "offline",
-              player.playerId === projection.self.playerId ? "self" : "",
-            ]
-              .filter(Boolean)
-              .join(" ")}
-            key={player.playerId}
-          >
-            <span className="seat-number">{String(player.seat + 1).padStart(2, "0")}</span>
-            <strong>{player.displayName}</strong>
-            <small>
-              {player.alive ? t("alive") : t("dead")}
-              {player.controller === "bot" ? ` · ${t("bot")}` : ""}
-            </small>
-            <span className="presence">{player.connected ? t("connected") : t("offline")}</span>
-          </article>
-        ))}
+        {projection.players.map((player) => {
+          const selected = selectedVoteId === player.playerId;
+          const canVote = projection.phase === "voting" && allowedVoteIds.has(player.playerId);
+          return (
+            <article
+              className={[
+                "player",
+                player.alive ? "" : "dead",
+                player.connected ? "connected" : "offline",
+                player.playerId === projection.self.playerId ? "self" : "",
+                selected ? "vote-selected" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              key={player.playerId}
+            >
+              <span className="seat-number">{String(player.seat + 1).padStart(2, "0")}</span>
+              <strong>{player.displayName}</strong>
+              <small>
+                {player.alive ? t("alive") : t("dead")}
+                {player.controller === "bot" ? ` · ${t("bot")}` : ""}
+              </small>
+              <span className="presence">{player.connected ? t("connected") : t("offline")}</span>
+              {projection.phase === "voting" && player.alive ? (
+                <div className="vote-control">
+                  <span>
+                    {t("votesCast")}: {voteTotals.get(player.playerId) ?? 0}
+                  </span>
+                  {canVote ? (
+                    <button
+                      className={selected ? "selected" : ""}
+                      type="button"
+                      disabled={pendingCommand !== null}
+                      aria-pressed={selected}
+                      onClick={() =>
+                        submitCommand({ type: "CAST_VOTE", targetId: player.playerId })
+                      }
+                    >
+                      {selected ? t("changeVote") : t("vote")}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </article>
+          );
+        })}
       </section>
+
+      {projection.phase === "voting" ? (
+        <section className="vote-record panel" aria-live="polite">
+          <div>
+            <p className="eyebrow">{t("yourVote")}</p>
+            <strong>
+              {selectedVoteId === null ? t("noVote") : playerNames.get(selectedVoteId)}
+            </strong>
+          </div>
+          <ol>
+            {projection.players
+              .filter((player) => player.alive)
+              .map((player) => (
+                <li key={player.playerId}>
+                  <span>{player.displayName}</span>
+                  <span>→</span>
+                  <strong>
+                    {playerNames.get(projection.votes[player.playerId] ?? "") ?? t("noVote")}
+                  </strong>
+                </li>
+              ))}
+          </ol>
+        </section>
+      ) : null}
 
       {projection.result === null ? null : (
         <section className="result panel">
           <p className="eyebrow">{t("winner")}</p>
-          <h2>{projection.result.winner === "town" ? t("town") : t("mafia")}</h2>
+          <h2>{factionName(projection.result.winner, t)}</h2>
           <ol>
-            {projection.result.roles.map((role) => (
-              <li key={role.playerId}>
-                {playerNames.get(role.playerId)} — {t(role.roleId)}
+            {projection.result.roles.map((entry) => (
+              <li key={entry.playerId}>
+                {playerNames.get(entry.playerId)} — {t(entry.roleId)}
               </li>
             ))}
           </ol>
@@ -190,25 +382,73 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         </section>
       ) : null}
 
-      {projection.allowedCommands.length === 0 ? null : (
+      <section className="event-log panel">
+        <p className="eyebrow">{t("eventLog")}</p>
+        <ol>
+          {[...projection.publicEvents].reverse().map((event) => (
+            <li key={`${event.revision}:${event.kind}`}>
+              <span>{String(event.round).padStart(2, "0")}</span>
+              <p>{eventDescription(event)}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
+
+      {projection.phase === "night" && projection.nightActionStatus !== "pending" ? (
+        <div className="action-status" role="status">
+          {t(
+            projection.nightActionStatus === "submitted"
+              ? "actionSubmitted"
+              : projection.nightActionStatus === "skipped"
+                ? "actionSkipped"
+                : "actionNotRequired",
+          )}
+        </div>
+      ) : null}
+
+      {acknowledgeCommand === undefined &&
+      abilityIds.length === 0 &&
+      skipCommand === undefined ? null : (
         <section className="action-sheet">
           <p className="eyebrow">{t("actions")}</p>
-          <div className="action-grid">
-            {projection.allowedCommands.map((command) => {
-              const label = commandLabel(command, projection, t);
-              return (
-                <button
-                  className="primary"
-                  key={JSON.stringify(command)}
-                  type="button"
-                  aria-label={label}
-                  onClick={() => void onCommand(command)}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          {acknowledgeCommand === undefined ? null : (
+            <button
+              className="primary"
+              type="button"
+              disabled={pendingCommand !== null}
+              onClick={() => submitCommand(acknowledgeCommand)}
+            >
+              {t("confirmRole")}
+            </button>
+          )}
+          {abilityIds.map((abilityId) => (
+            <div className="ability-group" key={abilityId}>
+              <h3>{t(abilityId)}</h3>
+              <div className="target-grid">
+                {nightCommands
+                  .filter((command) => command.abilityId === abilityId)
+                  .map((command) => (
+                    <button
+                      key={command.targetId}
+                      type="button"
+                      disabled={pendingCommand !== null}
+                      onClick={() => submitCommand(command)}
+                    >
+                      {playerNames.get(command.targetId) ?? t("target")}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          ))}
+          {skipCommand === undefined ? null : (
+            <button
+              type="button"
+              disabled={pendingCommand !== null}
+              onClick={() => submitCommand(skipCommand)}
+            >
+              {t("skip")}
+            </button>
+          )}
         </section>
       )}
       <footer>{locale.toUpperCase()} · FALSE QUORUM</footer>

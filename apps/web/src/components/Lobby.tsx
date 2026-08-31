@@ -14,9 +14,11 @@ interface LobbyProps {
 export function Lobby({ room, playerId, t, onReady, onFill, onStart }: LobbyProps) {
   const isHost = playerId === room.hostPlayerId;
   const self = room.members.find((member) => member.playerId === playerId);
-  const canFill = isHost && room.members.length === 5;
+  const canFill = isHost && room.members.length < room.seatCount;
   const canStart =
-    isHost && room.members.length === 6 && room.members.every((member) => member.ready);
+    isHost &&
+    room.members.length === room.seatCount &&
+    room.members.every((member) => member.ready);
 
   return (
     <main className="lobby shell">
@@ -25,14 +27,23 @@ export function Lobby({ room, playerId, t, onReady, onFill, onStart }: LobbyProp
           <p className="eyebrow">{t("room")}</p>
           <h1>{room.code}</h1>
         </div>
-        <span className="seat-count">{room.members.length}/6</span>
+        <span className="seat-count">
+          {room.members.length}/{room.seatCount}
+        </span>
       </header>
       <div className="lobby-intro">
         <p className="lede">{t("waiting")}</p>
         <p>{t("lobbyBrief")}</p>
+        <p className="room-rules">
+          {t(room.mode === "classic" ? "classicMode" : "extendedMode")} · {room.seatCount}{" "}
+          {t("players")}
+        </p>
+        <p className="room-rules">
+          {t("roleSet")}: {t(room.mode === "classic" ? "classicRoles" : "extendedRoles")}
+        </p>
       </div>
       <ol className="member-list">
-        {Array.from({ length: 6 }, (_, seat) => {
+        {Array.from({ length: room.seatCount }, (_, seat) => {
           const member = room.members.find((candidate) => candidate.seat === seat);
           return (
             <li
@@ -80,7 +91,7 @@ export function Lobby({ room, playerId, t, onReady, onFill, onStart }: LobbyProp
         ) : null}
         {canFill ? (
           <button type="button" onClick={() => void onFill()}>
-            {t("fillSeat")}
+            {t("fillSeats")}
           </button>
         ) : null}
         {canStart ? (

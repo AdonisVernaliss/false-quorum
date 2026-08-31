@@ -1,5 +1,6 @@
 import {
   errorResponseSchema,
+  PROTOCOL_VERSION,
   roomResponseSchema,
   sessionResponseSchema,
   type ErrorCode,
@@ -41,11 +42,13 @@ export async function restoreSession(): Promise<SessionResponse | null> {
 
 export async function createRoom(input: {
   readonly displayName: string;
+  readonly mode: "classic" | "extended";
+  readonly seatCount: number;
   readonly password?: string;
 }): Promise<RoomDto> {
   const body = await request("/api/rooms", {
     method: "POST",
-    body: JSON.stringify({ protocolVersion: 1, ...input }),
+    body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION, ...input }),
   });
   return roomResponseSchema.parse(body).room;
 }
@@ -57,7 +60,7 @@ export async function joinRoom(input: {
 }): Promise<RoomDto> {
   const body = await request("/api/rooms/join", {
     method: "POST",
-    body: JSON.stringify({ protocolVersion: 1, ...input }),
+    body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION, ...input }),
   });
   return roomResponseSchema.parse(body).room;
 }
@@ -65,7 +68,7 @@ export async function joinRoom(input: {
 export async function setReady(roomCode: string, ready: boolean): Promise<RoomDto> {
   const body = await request(`/api/rooms/${roomCode}/ready`, {
     method: "POST",
-    body: JSON.stringify({ protocolVersion: 1, ready }),
+    body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION, ready }),
   });
   return roomResponseSchema.parse(body).room;
 }
@@ -73,7 +76,7 @@ export async function setReady(roomCode: string, ready: boolean): Promise<RoomDt
 export async function fillSeat(roomCode: string): Promise<RoomDto> {
   const body = await request(`/api/rooms/${roomCode}/fill`, {
     method: "POST",
-    body: JSON.stringify({ protocolVersion: 1 }),
+    body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION }),
   });
   return roomResponseSchema.parse(body).room;
 }
@@ -81,7 +84,7 @@ export async function fillSeat(roomCode: string): Promise<RoomDto> {
 export async function startGame(roomCode: string): Promise<RoomDto> {
   const body = await request(`/api/rooms/${roomCode}/start`, {
     method: "POST",
-    body: JSON.stringify({ protocolVersion: 1 }),
+    body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION }),
   });
   if (typeof body !== "object" || body === null || !("room" in body)) {
     throw new Error("INVALID_RESPONSE");

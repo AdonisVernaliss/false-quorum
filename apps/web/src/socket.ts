@@ -1,11 +1,12 @@
-import type {
-  ChatMessageDto,
-  ClientToServerEvents,
-  CommandAck,
-  GameCommand,
-  PlayerProjectionDto,
-  ServerToClientEvents,
-  SessionProjection,
+import {
+  PROTOCOL_VERSION,
+  type ChatMessageDto,
+  type ClientToServerEvents,
+  type CommandAck,
+  type GameCommand,
+  type PlayerProjectionDto,
+  type ServerToClientEvents,
+  type SessionProjection,
 } from "@false-quorum/protocol";
 import { io, type Socket } from "socket.io-client";
 
@@ -42,7 +43,7 @@ export function connectGameSocket(handlers: SocketHandlers): GameConnection {
   return {
     sendCommand(gameId, revision, command) {
       return socket.emitWithAck("game:command", {
-        protocolVersion: 1,
+        protocolVersion: PROTOCOL_VERSION,
         commandId: crypto.randomUUID(),
         gameId,
         expectedRevision: revision,
@@ -51,7 +52,7 @@ export function connectGameSocket(handlers: SocketHandlers): GameConnection {
     },
     sendChat(gameId, message) {
       return socket.emitWithAck("chat:send", {
-        protocolVersion: 1,
+        protocolVersion: PROTOCOL_VERSION,
         commandId: crypto.randomUUID(),
         gameId,
         message,
