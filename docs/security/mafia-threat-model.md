@@ -1,4 +1,4 @@
-# Mafia v1 threat model
+# Mafia ruleset threat model
 
 ## Security properties
 
@@ -12,7 +12,7 @@ result without applying twice. Two concurrent commands for one game must be seri
 
 ## Protected assets
 
-- hidden roles, night selections, investigations, and ruleset seed;
+- hidden roles, night selections, private ability results, faction allies, and ruleset seed;
 - guest session tokens and optional room passwords;
 - authoritative snapshots, command results, and event history;
 - room membership, player-supplied display names, and discussion messages;
@@ -30,7 +30,7 @@ result without applying twice. Two concurrent commands for one game must be seri
 
 ## Implemented controls
 
-- Strict Zod schemas reject malformed protocol v1 payloads and cap JSON/WebSocket payloads at 16
+- Strict Zod schemas reject malformed protocol v2 payloads and cap JSON/WebSocket payloads at 16
   KiB. Chat messages are limited to 500 characters.
 - Guest tokens contain 256 random bits. Only SHA-256 digests are stored. Production cookies are
   `HttpOnly`, `Secure`, `SameSite=Strict`, path `/`, and use the `__Host-` prefix. Explicit

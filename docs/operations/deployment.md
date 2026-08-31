@@ -1,6 +1,6 @@
 # Single-instance deployment
 
-This release is designed for one Node.js application process and PostgreSQL 16 behind a TLS reverse
+This release is designed for one Node.js application process and PostgreSQL 14 or newer behind a TLS reverse
 proxy. Do not run multiple replicas yet: phase timers, active connections, automated-seat state,
 and rate limits are process-local.
 
