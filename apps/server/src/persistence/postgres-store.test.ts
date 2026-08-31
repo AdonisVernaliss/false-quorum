@@ -132,6 +132,104 @@ describeDatabase("PostgresStore", () => {
     expect(await store.getGame(gameId)).toMatchObject({ state: { revision: 0 }, events: [] });
   });
 
+  test("restores a legacy Mafia snapshot through the current ruleset", async () => {
+    const room = await store.getRoomByCode("QRM742");
+    if (room === null) throw new Error("Missing fixture room");
+    const [mafiaId, doctorId, commissionerId, ...civilianIds] = room.members.map(
+      (member) => member.playerId,
+    );
+    if (mafiaId === undefined || doctorId === undefined || commissionerId === undefined) {
+      throw new Error("Missing fixture players");
+    }
+
+    const gameId = randomUUID();
+    const legacyState = {
+      gameId,
+      rulesetId: "classic-mafia",
+      rulesetVersion: "1.0.0",
+      revision: 7,
+      status: "active",
+      phase: "night",
+      round: 2,
+      randomState: { algorithm: "mulberry32", value: 42 },
+      players: [
+        { playerId: mafiaId, seat: 0, roleId: "mafia", factionId: "mafia", abilityId: "kill" },
+        {
+          playerId: doctorId,
+          seat: 1,
+          roleId: "doctor",
+          factionId: "town",
+          abilityId: "protect",
+          lastProtectedPlayerId: mafiaId,
+        },
+        {
+          playerId: commissionerId,
+          seat: 2,
+          roleId: "commissioner",
+          factionId: "town",
+          abilityId: "investigate",
+        },
+        ...civilianIds.map((playerId, index) => ({
+          playerId,
+          seat: index + 3,
+          roleId: "civilian",
+          factionId: "town",
+          abilityId: null,
+        })),
+      ].map((player) => ({
+        ...player,
+        alive: true,
+        roleAcknowledged: true,
+        lastProtectedPlayerId:
+          "lastProtectedPlayerId" in player ? player.lastProtectedPlayerId : null,
+      })),
+      nightActions: {
+        kill: { actorId: mafiaId, targetId: doctorId },
+        protect: null,
+        investigate: null,
+      },
+      nightSkips: [],
+      investigations: {
+        [commissionerId]: [{ round: 1, targetId: mafiaId, result: "MAFIA" }],
+      },
+      votes: {},
+      winner: null,
+    };
+
+    await pool.query(
+      `INSERT INTO games
+        (game_id, room_id, ruleset_id, ruleset_version, status, current_revision,
+         initial_snapshot, current_snapshot)
+       VALUES ($1, $2, 'classic-mafia', '1.0.0', 'active', $3, $4, $4)`,
+      [gameId, room.roomId, legacyState.revision, legacyState],
+    );
+
+    const restored = await store.getGame(gameId);
+    if (restored === null) throw new Error("Missing restored game");
+    expect(restored.state).toMatchObject({
+      rulesetId: "mafia",
+      rulesetVersion: "2.0.0",
+      mode: "classic",
+      nightActions: [{ abilityId: "kill", actorId: mafiaId, targetId: doctorId }],
+      privateResults: {
+        [commissionerId]: [
+          { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
+        ],
+      },
+    });
+    expect(
+      restored.state.players.find((player) => player.playerId === doctorId)?.lastTargets,
+    ).toEqual({ protect: mafiaId });
+
+    const projection = createEngine(classicMafiaV1).projectForPlayer(
+      restored.state,
+      commissionerId,
+    );
+    expect(projection.privateResults).toEqual([
+      { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
+    ]);
+  });
+
   test("preserves every player when five joins arrive concurrently", async () => {
     const sessions = new SessionService(store);
     const rooms = new RoomService(store, sessions);

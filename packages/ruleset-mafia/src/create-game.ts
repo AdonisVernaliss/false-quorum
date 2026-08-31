@@ -16,7 +16,7 @@ export interface CreateMafiaGameInput {
   readonly seed: string;
 }
 
-export interface CreateClassicMafiaGameInput extends Omit<CreateMafiaGameInput, "mode"> {}
+export type CreateClassicMafiaGameInput = Omit<CreateMafiaGameInput, "mode">;
 
 export function createMafiaGame({
   gameId,

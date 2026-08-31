@@ -1,5 +1,6 @@
 export * from "./allowed-commands.js";
 export * from "./apply-command.js";
+export * from "./compatibility.js";
 export * from "./constants.js";
 export * from "./create-game.js";
 export * from "./night.js";

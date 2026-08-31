@@ -1,4 +1,5 @@
 import type { Pool, PoolClient, QueryResultRow } from "pg";
+import { restoreMafiaEvents, restoreMafiaState } from "@false-quorum/ruleset-mafia";
 
 import type {
   ChatMessageRecord,
@@ -33,15 +34,15 @@ interface MemberRow extends QueryResultRow {
 interface GameRow extends QueryResultRow {
   readonly game_id: string;
   readonly room_id: string;
-  readonly initial_snapshot: GameRecord["initialState"];
-  readonly current_snapshot: GameRecord["state"];
+  readonly initial_snapshot: unknown;
+  readonly current_snapshot: unknown;
 }
 
 interface CommandRow extends QueryResultRow {
   readonly accepted: boolean;
   readonly code: string | null;
   readonly revision: number;
-  readonly result_events: StoredCommandResult["events"];
+  readonly result_events: unknown;
 }
 
 async function writeMemberships(client: PoolClient, room: RoomRecord): Promise<void> {
@@ -68,7 +69,7 @@ function toStoredCommand(row: CommandRow, duplicate: boolean): StoredCommandResu
     accepted: row.accepted,
     code: row.code,
     revision: row.revision,
-    events: row.result_events,
+    events: restoreMafiaEvents(row.result_events),
     duplicate,
   };
 }
@@ -339,9 +340,9 @@ export class PostgresStore implements FalseQuorumStore {
     return {
       gameId: row.game_id,
       roomId: row.room_id,
-      initialState: row.initial_snapshot,
-      state: row.current_snapshot,
-      events: eventResult.rows.map((eventRow) => eventRow.event),
+      initialState: restoreMafiaState(row.initial_snapshot),
+      state: restoreMafiaState(row.current_snapshot),
+      events: restoreMafiaEvents(eventResult.rows.map((eventRow) => eventRow.event)),
     };
   }
 
@@ -413,9 +414,9 @@ export class PostgresStore implements FalseQuorumStore {
       const current: GameRecord = {
         gameId: gameRow.game_id,
         roomId: gameRow.room_id,
-        initialState: gameRow.initial_snapshot,
-        state: gameRow.current_snapshot,
-        events: eventResult.rows.map((row) => row.event),
+        initialState: restoreMafiaState(gameRow.initial_snapshot),
+        state: restoreMafiaState(gameRow.current_snapshot),
+        events: restoreMafiaEvents(eventResult.rows.map((row) => row.event)),
       };
       const mutation = mutate(current);
 
@@ -427,9 +428,17 @@ export class PostgresStore implements FalseQuorumStore {
       }
       await client.query(
         `UPDATE games
-         SET status = $2, current_revision = $3, current_snapshot = $4, updated_at = now()
+         SET ruleset_id = $2, ruleset_version = $3, status = $4,
+             current_revision = $5, current_snapshot = $6, updated_at = now()
          WHERE game_id = $1`,
-        [gameId, mutation.state.status, mutation.state.revision, mutation.state],
+        [
+          gameId,
+          mutation.state.rulesetId,
+          mutation.state.rulesetVersion,
+          mutation.state.status,
+          mutation.state.revision,
+          mutation.state,
+        ],
       );
       await client.query(
         `INSERT INTO game_commands
