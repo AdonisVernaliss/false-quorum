@@ -140,7 +140,29 @@ describe("discussion and voting", () => {
     expect(result.state.players.find((player) => player.playerId === targetId)?.alive).toBe(false);
     expect(result.state.phase).toBe("night");
     expect(result.state.round).toBe(2);
-    expect(result.state.votes).toEqual({});
+    const completedBallot = {
+      [voters[0]?.playerId ?? ""]: targetId,
+      [voters[1]?.playerId ?? ""]: targetId,
+      [voters[2]?.playerId ?? ""]: voters[0]?.playerId,
+    };
+    expect(result.state.votes).toEqual(completedBallot);
+    expect(engine.projectForPlayer(result.state, voters[0]?.playerId ?? "").votes).toEqual(
+      completedBallot,
+    );
+
+    const discussion = engine.applyCommand(
+      result.state,
+      { kind: "system" },
+      { type: "EXPIRE_PHASE" },
+    );
+    if (!discussion.accepted) throw new Error("Expected night timeout");
+    const nextVote = engine.applyCommand(
+      discussion.state,
+      { kind: "system" },
+      { type: "EXPIRE_PHASE" },
+    );
+    if (!nextVote.accepted) throw new Error("Expected discussion timeout");
+    expect(nextVote.state).toMatchObject({ phase: "voting", votes: {} });
   });
 
   test("a tied timeout eliminates nobody and starts the next night", () => {

@@ -95,9 +95,9 @@ export function evolveMafiaEvent(
               nightActions: [],
               nightSkips: [],
               lawyerShields: [],
-              votes: {},
             }
           : {}),
+        ...(event.phase === "voting" ? { votes: {} } : {}),
       };
     case "NightActionSubmitted":
       return {

@@ -3,7 +3,7 @@
 import "@testing-library/jest-dom/vitest";
 
 import type { PlayerProjectionDto, RoomDto } from "@false-quorum/protocol";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { App } from "./App.js";
@@ -150,6 +150,62 @@ describe("False Quorum App", () => {
     if (voteRecord === null) throw new Error("Missing vote record");
     const playerThree = within(voteRecord).getByText("Player 3");
     expect(playerThree.closest("li")).toHaveTextContent("Player 2");
+  });
+
+  test("rolls back an optimistic vote when the server does not accept it", async () => {
+    const voting = projection({
+      phase: "voting",
+      privateRole: { roleId: "civilian", factionId: "town", abilityIds: [], allyIds: [] },
+      allowedCommands: [{ type: "CAST_VOTE", targetId: ids[1] }],
+      votes: {},
+      publicEvents: [
+        { revision: 0, round: 1, kind: "phase-start", phase: "role-reveal" },
+        { revision: 6, round: 1, kind: "phase-start", phase: "voting" },
+      ],
+    });
+    render(<App initialRoom={room} initialProjection={voting} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Vote" }));
+    expect(screen.getByText("Your vote").parentElement).toHaveTextContent("Player 2");
+
+    await waitFor(() => {
+      expect(screen.getByText("Your vote").parentElement).toHaveTextContent("Not voted");
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("Connection unavailable");
+  });
+
+  test("keeps the completed public ballot visible after voting closes", () => {
+    const base = projection();
+    const completed = projection({
+      phase: "night",
+      round: 2,
+      players: base.players.map((player) =>
+        player.playerId === ids[1] ? { ...player, alive: false } : player,
+      ),
+      privateRole: { roleId: "civilian", factionId: "town", abilityIds: [], allyIds: [] },
+      allowedCommands: [],
+      votes: { [ids[0]]: ids[1], [ids[1]]: ids[2], [ids[2]]: ids[1] },
+      publicEvents: [
+        { revision: 6, round: 1, kind: "phase-start", phase: "voting" },
+        {
+          revision: 10,
+          round: 1,
+          kind: "vote-result",
+          outcome: "eliminated",
+          playerIds: [ids[1]],
+        },
+        { revision: 11, round: 2, kind: "phase-start", phase: "night" },
+      ],
+    });
+    render(<App initialRoom={room} initialProjection={completed} />);
+
+    const voteRecord = screen.getByText("Your vote").closest("section");
+    if (voteRecord === null) throw new Error("Missing completed vote record");
+    expect(screen.getByText("Your vote").parentElement).toHaveTextContent("Player 2");
+    const eliminatedVoter = within(voteRecord)
+      .getAllByRole("listitem")
+      .find((row) => row.firstElementChild?.textContent === "Player 2");
+    expect(eliminatedVoter).toHaveTextContent("Player 3");
   });
 
   test("announces the new phase together with the previous global outcome", () => {

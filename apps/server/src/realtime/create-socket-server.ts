@@ -283,7 +283,12 @@ export function createSocketServer(
                 revision: result.revision,
               };
           acknowledge(acknowledgement);
-          if (result.accepted && !result.duplicate) await afterStateChange(parsed.data.gameId);
+          if (result.accepted && !result.duplicate) {
+            await afterStateChange(parsed.data.gameId);
+          } else if (result.code === "REVISION_CONFLICT") {
+            const { game, room } = await loadContext(parsed.data.gameId);
+            socket.emit("game:projection", projectionFor(game, room, socket.data.playerId));
+          }
         } catch {
           acknowledge({
             accepted: false,

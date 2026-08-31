@@ -8,7 +8,7 @@ interface GameViewProps {
   readonly locale: Locale;
   readonly t: (key: TranslationKey) => string;
   readonly messages: readonly ChatMessageDto[];
-  readonly onCommand: (command: GameCommand) => Promise<void>;
+  readonly onCommand: (command: GameCommand) => Promise<boolean>;
   readonly onChat: (message: string) => Promise<boolean>;
 }
 
@@ -116,6 +116,9 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
   const latestOutcome = [...projection.publicEvents]
     .reverse()
     .find((event) => event.kind === "night-result" || event.kind === "vote-result");
+  const showVoteRecord =
+    projection.phase === "voting" ||
+    (latestOutcome?.kind === "vote-result" && Object.keys(projection.votes).length > 0);
 
   useEffect(() => {
     setPendingCommand(null);
@@ -145,12 +148,18 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
     const key = JSON.stringify(command);
     setPendingCommand(key);
     if (command.type === "CAST_VOTE") setOptimisticVoteId(command.targetId);
-    void onCommand(command).finally(() => {
-      window.setTimeout(
-        () => setPendingCommand((current) => (current === key ? null : current)),
-        1_500,
-      );
-    });
+    void onCommand(command)
+      .then((accepted) => {
+        if (!accepted && command.type === "CAST_VOTE") {
+          setOptimisticVoteId((current) => (current === command.targetId ? null : current));
+        }
+      })
+      .finally(() => {
+        window.setTimeout(
+          () => setPendingCommand((current) => (current === key ? null : current)),
+          1_500,
+        );
+      });
   };
 
   const submitChat = (event: FormEvent): void => {
@@ -317,7 +326,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         })}
       </section>
 
-      {projection.phase === "voting" ? (
+      {showVoteRecord ? (
         <section className="vote-record panel" aria-live="polite">
           <div>
             <p className="eyebrow">{t("yourVote")}</p>
@@ -327,7 +336,11 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
           </div>
           <ol>
             {projection.players
-              .filter((player) => player.alive)
+              .filter(
+                (player) =>
+                  projection.votes[player.playerId] !== undefined ||
+                  (projection.phase === "voting" && player.alive),
+              )
               .map((player) => (
                 <li key={player.playerId}>
                   <span>{player.displayName}</span>

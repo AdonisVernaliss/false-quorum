@@ -155,10 +155,10 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
       setRoom(await api.joinRoom(input));
     });
 
-  const sendCommand = async (command: GameCommand): Promise<void> => {
+  const sendCommand = async (command: GameCommand): Promise<boolean> => {
     if (projection === null || connection.current === null) {
       setError("connectionError");
-      return;
+      return false;
     }
     try {
       const result = await connection.current.sendCommand(
@@ -167,8 +167,10 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
         command,
       );
       setError(result.accepted ? null : "commandRejected");
+      return result.accepted;
     } catch {
       setError("connectionError");
+      return false;
     }
   };
 

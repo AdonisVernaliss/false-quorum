@@ -385,6 +385,21 @@ describe("authenticated Socket.IO", () => {
     expect(duplicateAck).toEqual(firstAck);
     await expect(projectionUpdated).resolves.toBe(1);
 
+    const refreshedAfterConflict = new Promise<number>((resolve) => {
+      secondHost.client.once("game:projection", (projection) => resolve(projection.revision));
+    });
+    const conflictAck = await secondHost.client.emitWithAck("game:command", {
+      ...envelope,
+      commandId: "018f6f4e-7b1b-7a6d-8f9e-44e55f20c243",
+    });
+    expect(conflictAck).toEqual({
+      accepted: false,
+      commandId: "018f6f4e-7b1b-7a6d-8f9e-44e55f20c243",
+      code: "REVISION_CONFLICT",
+      revision: 1,
+    });
+    await expect(refreshedAfterConflict).resolves.toBe(1);
+
     memberConnection.client.disconnect();
     const reconnected = await connectClient(baseUrl, secondMember.sessionToken);
     expect(reconnected.projection.playerId).toBe(secondMember.player.playerId);
