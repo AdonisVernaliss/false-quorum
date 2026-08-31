@@ -11,6 +11,7 @@ import {
 import { io, type Socket } from "socket.io-client";
 
 type GameSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
+const ACK_TIMEOUT_MS = 5_000;
 
 export interface SocketHandlers {
   readonly onConnected: (connected: boolean) => void;
@@ -42,7 +43,8 @@ export function connectGameSocket(handlers: SocketHandlers): GameConnection {
 
   return {
     sendCommand(gameId, revision, command) {
-      return socket.emitWithAck("game:command", {
+      if (!socket.connected) return Promise.reject(new Error("SOCKET_DISCONNECTED"));
+      return socket.timeout(ACK_TIMEOUT_MS).emitWithAck("game:command", {
         protocolVersion: PROTOCOL_VERSION,
         commandId: crypto.randomUUID(),
         gameId,
@@ -51,7 +53,8 @@ export function connectGameSocket(handlers: SocketHandlers): GameConnection {
       });
     },
     sendChat(gameId, message) {
-      return socket.emitWithAck("chat:send", {
+      if (!socket.connected) return Promise.reject(new Error("SOCKET_DISCONNECTED"));
+      return socket.timeout(ACK_TIMEOUT_MS).emitWithAck("chat:send", {
         protocolVersion: PROTOCOL_VERSION,
         commandId: crypto.randomUUID(),
         gameId,

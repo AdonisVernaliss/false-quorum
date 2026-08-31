@@ -156,7 +156,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
     });
 
   const sendCommand = async (command: GameCommand): Promise<boolean> => {
-    if (projection === null || connection.current === null) {
+    if (!connected || projection === null || connection.current === null) {
       setError("connectionError");
       return false;
     }
@@ -175,7 +175,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
   };
 
   const sendChat = async (message: string): Promise<boolean> => {
-    if (connection.current === null || projection === null) {
+    if (!connected || connection.current === null || projection === null) {
       setError("connectionError");
       return false;
     }
