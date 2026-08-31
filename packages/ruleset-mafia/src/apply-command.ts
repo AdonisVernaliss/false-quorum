@@ -15,25 +15,23 @@ function decideRoleReveal(
 ): Decision<MafiaEvent> {
   if (command.type === "ACKNOWLEDGE_ROLE") {
     if (actor.kind !== "player") return reject("PLAYER_REQUIRED");
-
     const player = state.players.find((candidate) => candidate.playerId === actor.playerId);
     if (player === undefined) return reject("PLAYER_NOT_FOUND");
     if (player.roleAcknowledged) return reject("ROLE_ALREADY_ACKNOWLEDGED");
 
     const events: MafiaEvent[] = [{ type: "RoleAcknowledged", playerId: actor.playerId }];
-    const remaining = state.players.filter(
-      (candidate) => !candidate.roleAcknowledged && candidate.playerId !== actor.playerId,
-    );
-    if (remaining.length === 0) {
+    if (
+      state.players.every(
+        (candidate) => candidate.roleAcknowledged || candidate.playerId === actor.playerId,
+      )
+    ) {
       events.push({ type: "PhaseChanged", phase: "night", round: state.round });
     }
-
     return { accepted: true, events };
   }
 
   if (command.type === "EXPIRE_PHASE") {
     if (actor.kind !== "system") return reject("SYSTEM_REQUIRED");
-
     return {
       accepted: true,
       events: [
@@ -83,10 +81,20 @@ export function evolveMafiaEvent(
         revision: event.revision,
         phase: event.phase,
         round: event.round,
+        publicEvents: [
+          ...state.publicEvents,
+          {
+            revision: event.revision,
+            round: event.round,
+            kind: "phase-start",
+            phase: event.phase,
+          },
+        ],
         ...(event.phase === "night"
           ? {
-              nightActions: { kill: null, protect: null, investigate: null },
+              nightActions: [],
               nightSkips: [],
+              lawyerShields: [],
               votes: {},
             }
           : {}),
@@ -95,21 +103,26 @@ export function evolveMafiaEvent(
       return {
         ...state,
         revision: event.revision,
-        nightActions: {
+        nightActions: [
           ...state.nightActions,
-          [event.abilityId]: {
+          {
+            abilityId: event.abilityId,
             actorId: event.actorId,
             targetId: event.targetId,
           },
-        },
-        players:
-          event.abilityId === "protect"
-            ? state.players.map((player) =>
-                player.playerId === event.actorId
-                  ? { ...player, lastProtectedPlayerId: event.targetId }
-                  : player,
-              )
-            : state.players,
+        ],
+        players: state.players.map((player) =>
+          player.playerId === event.actorId
+            ? {
+                ...player,
+                usedAbilities: {
+                  ...player.usedAbilities,
+                  [event.abilityId]: (player.usedAbilities[event.abilityId] ?? 0) + 1,
+                },
+                lastTargets: { ...player.lastTargets, [event.abilityId]: event.targetId },
+              }
+            : player,
+        ),
       };
     case "NightActionSkipped":
       return {
@@ -117,21 +130,36 @@ export function evolveMafiaEvent(
         revision: event.revision,
         nightSkips: [...state.nightSkips, event.actorId],
       };
-    case "InvestigationResolved":
+    case "PrivateResultResolved":
       return {
         ...state,
         revision: event.revision,
-        investigations: {
-          ...state.investigations,
-          [event.investigatorId]: [
-            ...(state.investigations[event.investigatorId] ?? []),
+        privateResults: {
+          ...state.privateResults,
+          [event.actorId]: [
+            ...(state.privateResults[event.actorId] ?? []),
             {
               round: state.round,
+              abilityId: event.abilityId,
               targetId: event.targetId,
               result: event.result,
             },
           ],
         },
+      };
+    case "LawyerShieldApplied":
+      return {
+        ...state,
+        revision: event.revision,
+        lawyerShields: state.lawyerShields.includes(event.targetId)
+          ? state.lawyerShields
+          : [...state.lawyerShields, event.targetId],
+      };
+    case "LawyerShieldConsumed":
+      return {
+        ...state,
+        revision: event.revision,
+        lawyerShields: state.lawyerShields.filter((playerId) => playerId !== event.targetId),
       };
     case "PlayerDied":
       return {
@@ -141,11 +169,40 @@ export function evolveMafiaEvent(
           player.playerId === event.playerId ? { ...player, alive: false } : player,
         ),
       };
+    case "NightResolved":
+      return {
+        ...state,
+        revision: event.revision,
+        publicEvents: [
+          ...state.publicEvents,
+          {
+            revision: event.revision,
+            round: event.round,
+            kind: "night-result",
+            playerIds: [...event.diedPlayerIds],
+          },
+        ],
+      };
     case "VoteCast":
       return {
         ...state,
         revision: event.revision,
         votes: { ...state.votes, [event.voterId]: event.targetId },
+      };
+    case "VoteResolved":
+      return {
+        ...state,
+        revision: event.revision,
+        publicEvents: [
+          ...state.publicEvents,
+          {
+            revision: event.revision,
+            round: event.round,
+            kind: "vote-result",
+            outcome: event.outcome,
+            ...(event.targetId === undefined ? {} : { playerIds: [event.targetId] }),
+          },
+        ],
       };
     case "GameEnded":
       return {
@@ -154,6 +211,15 @@ export function evolveMafiaEvent(
         status: "ended",
         phase: "ended",
         winner: event.winner,
+        publicEvents: [
+          ...state.publicEvents,
+          {
+            revision: event.revision,
+            round: state.round,
+            kind: "game-ended",
+            winner: event.winner,
+          },
+        ],
       };
   }
 }

@@ -1,19 +1,13 @@
 import type { PlayerId } from "@false-quorum/engine";
 
+import { abilityIdsForPlayer } from "./night.js";
 import type { MafiaGameState, PlayerProjection, PublicPlayer } from "./types.js";
 
 function toPublicPlayer(player: MafiaGameState["players"][number]): PublicPlayer {
-  return {
-    playerId: player.playerId,
-    seat: player.seat,
-    alive: player.alive,
-  };
+  return { playerId: player.playerId, seat: player.seat, alive: player.alive };
 }
 
-export function projectClassicMafiaForPlayer(
-  state: MafiaGameState,
-  playerId: PlayerId,
-): PlayerProjection {
+export function projectMafiaForPlayer(state: MafiaGameState, playerId: PlayerId): PlayerProjection {
   const player = state.players.find((candidate) => candidate.playerId === playerId);
   if (player === undefined) throw new Error("Player is not part of this game");
 
@@ -31,6 +25,7 @@ export function projectClassicMafiaForPlayer(
   return {
     gameId: state.gameId,
     revision: state.revision,
+    mode: state.mode,
     status: state.status,
     phase: state.phase,
     round: state.round,
@@ -40,13 +35,38 @@ export function projectClassicMafiaForPlayer(
       ? {
           roleId: player.roleId,
           factionId: player.factionId,
-          abilityId: player.abilityId,
+          abilityIds: abilityIdsForPlayer(state, player.playerId),
+          allyIds:
+            player.factionId === "mafia"
+              ? state.players
+                  .filter(
+                    (candidate) =>
+                      candidate.factionId === "mafia" && candidate.playerId !== player.playerId,
+                  )
+                  .map((candidate) => candidate.playerId)
+              : [],
         }
       : null,
-    investigations:
-      player.alive && player.roleId === "commissioner"
-        ? (state.investigations[player.playerId] ?? []).map((record) => ({ ...record }))
-        : [],
+    privateResults: player.alive
+      ? (state.privateResults[player.playerId] ?? []).map((record) => ({ ...record }))
+      : [],
+    nightActionStatus:
+      state.phase !== "night"
+        ? null
+        : state.nightActions.some((action) => action.actorId === player.playerId)
+          ? "submitted"
+          : state.nightSkips.includes(player.playerId)
+            ? "skipped"
+            : abilityIdsForPlayer(state, player.playerId).length > 0
+              ? "pending"
+              : "not-required",
+    votes: { ...state.votes },
+    publicEvents: state.publicEvents.map((event) => ({
+      ...event,
+      ...(event.playerIds === undefined ? {} : { playerIds: [...event.playerIds] }),
+    })),
     result,
   };
 }
+
+export const projectClassicMafiaForPlayer = projectMafiaForPlayer;

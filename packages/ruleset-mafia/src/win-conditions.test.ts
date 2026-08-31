@@ -34,4 +34,29 @@ describe("determineWinner", () => {
     const state = createClassicMafiaGame({ gameId: "game-1", playerIds, seed: "winner-17" });
     expect(determineWinner(state.players)).toBeNull();
   });
+
+  test("keeps the match active while the Maniac contests either faction", () => {
+    const state = createClassicMafiaGame({ gameId: "game-1", playerIds, seed: "winner-17" });
+    const players = state.players.map((player, index) =>
+      index === 0 ? { ...player, roleId: "maniac" as const, factionId: "maniac" as const } : player,
+    );
+    expect(determineWinner(players)).toBeNull();
+    expect(
+      determineWinner(
+        players.map((player) =>
+          player.factionId === "maniac" ? player : { ...player, alive: false },
+        ),
+      ),
+    ).toBe("maniac");
+  });
+
+  test("declares a draw if simultaneous attacks leave nobody alive", () => {
+    const state = createClassicMafiaGame({ gameId: "game-1", playerIds, seed: "winner-17" });
+    expect(
+      determineWinner(
+        state.players,
+        state.players.map((player) => player.playerId),
+      ),
+    ).toBe("draw");
+  });
 });

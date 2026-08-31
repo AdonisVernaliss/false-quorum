@@ -1,97 +1,162 @@
-import type { ActorContext, Decision } from "@false-quorum/engine";
+import type { ActorContext, Decision, PlayerId } from "@false-quorum/engine";
 
-import type { MafiaAbilityId } from "./constants.js";
-import type { MafiaCommand, MafiaEvent, MafiaGameState, NightAction } from "./types.js";
+import { isAttackAbility, roleAbilities, type MafiaAbilityId } from "./constants.js";
+import type {
+  MafiaCommand,
+  MafiaEvent,
+  MafiaGameState,
+  MafiaPlayerState,
+  NightAction,
+} from "./types.js";
 import { determineWinner } from "./win-conditions.js";
-
-type NightActionKey = keyof MafiaGameState["nightActions"];
-
-const abilityKey: Readonly<Record<MafiaAbilityId, NightActionKey>> = {
-  investigate: "investigate",
-  kill: "kill",
-  protect: "protect",
-};
 
 function reject(code: string): Decision<MafiaEvent> {
   return { accepted: false, code };
 }
 
-function hasSubmitted(state: MafiaGameState, actorId: string, abilityId: MafiaAbilityId): boolean {
+function mafiaKillerId(state: MafiaGameState): PlayerId | null {
+  const livingMafia = state.players
+    .filter((player) => player.alive && player.factionId === "mafia")
+    .sort((left, right) => {
+      const priority = (roleId: MafiaPlayerState["roleId"]): number =>
+        roleId === "mafia" ? 0 : roleId === "don" ? 1 : 2;
+      return priority(left.roleId) - priority(right.roleId) || left.seat - right.seat;
+    });
+  return livingMafia[0]?.playerId ?? null;
+}
+
+export function abilityIdsForPlayer(
+  state: MafiaGameState,
+  playerId: PlayerId,
+): readonly MafiaAbilityId[] {
+  const player = state.players.find((candidate) => candidate.playerId === playerId);
+  if (player === undefined || !player.alive) return [];
+
+  const abilities = roleAbilities[player.roleId].filter((abilityId) => {
+    if (abilityId === "commissioner-shot" || abilityId === "defend") {
+      return (player.usedAbilities[abilityId] ?? 0) < 1;
+    }
+    return true;
+  });
+  return player.playerId === mafiaKillerId(state) ? [...abilities, "kill"] : abilities;
+}
+
+function hasSubmitted(state: MafiaGameState, actorId: PlayerId): boolean {
   return (
-    state.nightActions[abilityKey[abilityId]]?.actorId === actorId ||
+    state.nightActions.some((action) => action.actorId === actorId) ||
     state.nightSkips.includes(actorId)
   );
 }
 
-function activeAbilityPlayers(state: MafiaGameState) {
+function activeAbilityPlayers(state: MafiaGameState): readonly MafiaPlayerState[] {
   return state.players.filter(
-    (player): player is typeof player & { abilityId: MafiaAbilityId } =>
-      player.alive && player.abilityId !== null,
+    (player) => player.alive && abilityIdsForPlayer(state, player.playerId).length > 0,
   );
 }
 
-function mergedActions(
+function pendingActions(
   state: MafiaGameState,
   pendingEvents: readonly MafiaEvent[],
-): MafiaGameState["nightActions"] {
-  const actions = { ...state.nightActions };
-  for (const event of pendingEvents) {
-    if (event.type === "NightActionSubmitted") {
-      actions[abilityKey[event.abilityId]] = {
-        actorId: event.actorId,
-        targetId: event.targetId,
-      };
-    }
-  }
-  return actions;
+): readonly NightAction[] {
+  return [
+    ...state.nightActions,
+    ...pendingEvents.flatMap<NightAction>((event) =>
+      event.type === "NightActionSubmitted"
+        ? [{ abilityId: event.abilityId, actorId: event.actorId, targetId: event.targetId }]
+        : [],
+    ),
+  ];
 }
 
 function allActionsAccountedFor(
   state: MafiaGameState,
   pendingEvents: readonly MafiaEvent[],
 ): boolean {
-  const accounted = new Set(state.nightSkips);
-  for (const action of Object.values(state.nightActions)) {
-    if (action !== null) accounted.add(action.actorId);
-  }
+  const accounted = new Set<PlayerId>(state.nightSkips);
+  for (const action of state.nightActions) accounted.add(action.actorId);
   for (const event of pendingEvents) {
     if (event.type === "NightActionSubmitted" || event.type === "NightActionSkipped") {
       accounted.add(event.actorId);
     }
   }
-
   return activeAbilityPlayers(state).every((player) => accounted.has(player.playerId));
+}
+
+function firstAttackIndex(actions: readonly NightAction[], targetId: PlayerId): number {
+  return actions.findIndex(
+    (action) => isAttackAbility(action.abilityId) && action.targetId === targetId,
+  );
 }
 
 function resolutionEvents(
   state: MafiaGameState,
   pendingEvents: readonly MafiaEvent[],
 ): MafiaEvent[] {
-  const actions = mergedActions(state, pendingEvents);
+  const actions = pendingActions(state, pendingEvents);
+  const blockedActorIds = new Set(
+    actions.filter((action) => action.abilityId === "roleblock").map((action) => action.targetId),
+  );
+  const effective = actions.filter(
+    (action) => action.abilityId === "roleblock" || !blockedActorIds.has(action.actorId),
+  );
   const events: MafiaEvent[] = [];
 
-  if (actions.investigate !== null) {
-    const target = state.players.find(
-      (player) => player.playerId === actions.investigate?.targetId,
-    );
-    if (target === undefined) throw new Error("Investigation target invariant failed");
+  for (const action of effective) {
+    if (action.abilityId === "defend" && !state.lawyerShields.includes(action.targetId)) {
+      events.push({ type: "LawyerShieldApplied", targetId: action.targetId });
+    }
+  }
+
+  const remainingAttacks = effective.filter((action) => isAttackAbility(action.abilityId));
+  for (const protection of effective.filter((action) => action.abilityId === "protect")) {
+    const index = firstAttackIndex(remainingAttacks, protection.targetId);
+    if (index >= 0) remainingAttacks.splice(index, 1);
+  }
+
+  const bodyguardDeaths = new Set<PlayerId>();
+  for (const guard of effective.filter((action) => action.abilityId === "guard")) {
+    const index = firstAttackIndex(remainingAttacks, guard.targetId);
+    if (index >= 0) {
+      remainingAttacks.splice(index, 1);
+      bodyguardDeaths.add(guard.actorId);
+    }
+  }
+
+  const diedPlayerIds = new Set<PlayerId>(bodyguardDeaths);
+  for (const attack of remainingAttacks) diedPlayerIds.add(attack.targetId);
+  const orderedDeaths = state.players
+    .filter((player) => diedPlayerIds.has(player.playerId))
+    .map((player) => player.playerId);
+  events.push(
+    ...orderedDeaths.map<MafiaEvent>((playerId) => ({
+      type: "PlayerDied",
+      playerId,
+      cause: "night",
+    })),
+  );
+
+  for (const action of effective) {
+    if (action.abilityId !== "investigate" && action.abilityId !== "find-commissioner") continue;
+    const target = state.players.find((player) => player.playerId === action.targetId);
+    if (target === undefined) throw new Error("Private result target invariant failed");
     events.push({
-      type: "InvestigationResolved",
-      investigatorId: actions.investigate.actorId,
-      targetId: target.playerId,
-      result: target.factionId === "mafia" ? "MAFIA" : "NOT_MAFIA",
+      type: "PrivateResultResolved",
+      abilityId: action.abilityId,
+      actorId: action.actorId,
+      targetId: action.targetId,
+      result:
+        action.abilityId === "investigate"
+          ? target.factionId === "mafia" || target.factionId === "maniac"
+            ? "THREAT"
+            : "NOT_THREAT"
+          : target.roleId === "commissioner"
+            ? "COMMISSIONER"
+            : "NOT_COMMISSIONER",
     });
   }
 
-  const killedPlayerId =
-    actions.kill !== null && actions.kill.targetId !== actions.protect?.targetId
-      ? actions.kill.targetId
-      : null;
-  if (killedPlayerId !== null) {
-    events.push({ type: "PlayerDied", playerId: killedPlayerId, cause: "night" });
-  }
-
-  const winner = determineWinner(state.players, killedPlayerId);
+  events.push({ type: "NightResolved", round: state.round, diedPlayerIds: orderedDeaths });
+  const winner = determineWinner(state.players, orderedDeaths);
   events.push(
     winner === null
       ? { type: "PhaseChanged", phase: "discussion", round: state.round }
@@ -100,27 +165,35 @@ function resolutionEvents(
   return events;
 }
 
-function validateTarget(
+export function validateAbilityTarget(
   state: MafiaGameState,
-  actorId: string,
+  actorId: PlayerId,
   abilityId: MafiaAbilityId,
-  targetId: string,
+  targetId: PlayerId,
 ): string | null {
+  const actor = state.players.find((player) => player.playerId === actorId);
   const target = state.players.find((player) => player.playerId === targetId);
-  if (target === undefined || !target.alive) return "TARGET_NOT_ALLOWED";
-  if ((abilityId === "kill" || abilityId === "investigate") && targetId === actorId) {
+  if (actor === undefined || target === undefined || !target.alive) return "TARGET_NOT_ALLOWED";
+
+  if (
+    (isAttackAbility(abilityId) ||
+      abilityId === "investigate" ||
+      abilityId === "find-commissioner" ||
+      abilityId === "roleblock" ||
+      abilityId === "guard") &&
+    targetId === actorId
+  ) {
     return "TARGET_NOT_ALLOWED";
   }
-
-  const actor = state.players.find((player) => player.playerId === actorId);
-  if (
-    abilityId === "protect" &&
-    actor?.lastProtectedPlayerId !== null &&
-    actor?.lastProtectedPlayerId === targetId
-  ) {
-    return "CONSECUTIVE_PROTECTION";
+  if (abilityId === "kill" && target.factionId === "mafia") {
+    return "TARGET_NOT_ALLOWED";
   }
-
+  if (
+    (abilityId === "protect" || abilityId === "roleblock") &&
+    actor.lastTargets[abilityId] === targetId
+  ) {
+    return abilityId === "protect" ? "CONSECUTIVE_PROTECTION" : "CONSECUTIVE_ROLEBLOCK";
+  }
   return null;
 }
 
@@ -133,12 +206,17 @@ function decideUseAbility(
   const player = state.players.find((candidate) => candidate.playerId === actor.playerId);
   if (player === undefined) return reject("PLAYER_NOT_FOUND");
   if (!player.alive) return reject("PLAYER_DEAD");
-  if (player.abilityId !== command.abilityId) return reject("ABILITY_NOT_OWNED");
-  if (hasSubmitted(state, player.playerId, command.abilityId)) {
-    return reject("ACTION_ALREADY_SUBMITTED");
+  if (!abilityIdsForPlayer(state, player.playerId).includes(command.abilityId)) {
+    return reject("ABILITY_NOT_OWNED");
   }
+  if (hasSubmitted(state, player.playerId)) return reject("ACTION_ALREADY_SUBMITTED");
 
-  const targetError = validateTarget(state, player.playerId, command.abilityId, command.targetId);
+  const targetError = validateAbilityTarget(
+    state,
+    player.playerId,
+    command.abilityId,
+    command.targetId,
+  );
   if (targetError !== null) return reject(targetError);
 
   const submitted: MafiaEvent = {
@@ -147,12 +225,11 @@ function decideUseAbility(
     actorId: player.playerId,
     targetId: command.targetId,
   };
-  const pendingEvents = [submitted];
   return {
     accepted: true,
-    events: allActionsAccountedFor(state, pendingEvents)
-      ? [...pendingEvents, ...resolutionEvents(state, pendingEvents)]
-      : pendingEvents,
+    events: allActionsAccountedFor(state, [submitted])
+      ? [submitted, ...resolutionEvents(state, [submitted])]
+      : [submitted],
   };
 }
 
@@ -161,36 +238,23 @@ function decideSkip(state: MafiaGameState, actor: ActorContext): Decision<MafiaE
   const player = state.players.find((candidate) => candidate.playerId === actor.playerId);
   if (player === undefined) return reject("PLAYER_NOT_FOUND");
   if (!player.alive) return reject("PLAYER_DEAD");
-  if (player.abilityId === null) return reject("ABILITY_NOT_OWNED");
-  if (hasSubmitted(state, player.playerId, player.abilityId)) {
-    return reject("ACTION_ALREADY_SUBMITTED");
-  }
+  if (abilityIdsForPlayer(state, player.playerId).length === 0) return reject("ABILITY_NOT_OWNED");
+  if (hasSubmitted(state, player.playerId)) return reject("ACTION_ALREADY_SUBMITTED");
 
-  const skipped: MafiaEvent = {
-    type: "NightActionSkipped",
-    abilityId: player.abilityId,
-    actorId: player.playerId,
-  };
-  const pendingEvents = [skipped];
+  const skipped: MafiaEvent = { type: "NightActionSkipped", actorId: player.playerId };
   return {
     accepted: true,
-    events: allActionsAccountedFor(state, pendingEvents)
-      ? [...pendingEvents, ...resolutionEvents(state, pendingEvents)]
-      : pendingEvents,
+    events: allActionsAccountedFor(state, [skipped])
+      ? [skipped, ...resolutionEvents(state, [skipped])]
+      : [skipped],
   };
 }
 
 function decideExpiry(state: MafiaGameState, actor: ActorContext): Decision<MafiaEvent> {
   if (actor.kind !== "system") return reject("SYSTEM_REQUIRED");
-
   const skips: MafiaEvent[] = activeAbilityPlayers(state)
-    .filter((player) => !hasSubmitted(state, player.playerId, player.abilityId))
-    .map((player) => ({
-      type: "NightActionSkipped",
-      abilityId: player.abilityId,
-      actorId: player.playerId,
-    }));
-
+    .filter((player) => !hasSubmitted(state, player.playerId))
+    .map((player) => ({ type: "NightActionSkipped", actorId: player.playerId }));
   return { accepted: true, events: [...skips, ...resolutionEvents(state, skips)] };
 }
 
@@ -210,11 +274,4 @@ export function decideNightCommand(
     case "CAST_VOTE":
       return reject("COMMAND_NOT_AVAILABLE");
   }
-}
-
-export function nightActionForAbility(
-  actions: MafiaGameState["nightActions"],
-  abilityId: MafiaAbilityId,
-): NightAction | null {
-  return actions[abilityKey[abilityId]];
 }

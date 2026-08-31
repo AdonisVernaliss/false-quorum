@@ -55,16 +55,20 @@ describe("projectClassicMafiaForPlayer", () => {
     const mafiaId = playerWithRole(initial, "mafia");
     const state: MafiaGameState = {
       ...initial,
-      investigations: {
-        [commissionerId]: [{ round: 1, targetId: mafiaId, result: "MAFIA" }],
+      privateResults: {
+        [commissionerId]: [
+          { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
+        ],
       },
     };
 
     const commissioner = projectClassicMafiaForPlayer(state, commissionerId);
     const civilian = projectClassicMafiaForPlayer(initial, playerWithRole(initial, "civilian"));
 
-    expect(commissioner.investigations).toEqual([{ round: 1, targetId: mafiaId, result: "MAFIA" }]);
-    expect(civilian.investigations).toEqual([]);
+    expect(commissioner.privateResults).toEqual([
+      { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
+    ]);
+    expect(civilian.privateResults).toEqual([]);
   });
 
   test("gives a dead player a public-only projection", () => {
@@ -80,7 +84,7 @@ describe("projectClassicMafiaForPlayer", () => {
     const projection = projectClassicMafiaForPlayer(state, doctorId);
 
     expect(projection.privateRole).toBeNull();
-    expect(projection.investigations).toEqual([]);
+    expect(projection.privateResults).toEqual([]);
     expect(projectedRoleIds(projection)).toEqual([]);
   });
 
@@ -105,5 +109,28 @@ describe("projectClassicMafiaForPlayer", () => {
         .sort(),
     );
     expectNoInternalRandomness(projection);
+  });
+
+  test("projects live votes and public milestones without exposing night actors", () => {
+    const initial = createState();
+    const state: MafiaGameState = {
+      ...initial,
+      phase: "voting",
+      votes: { p1: "p2" },
+      publicEvents: [
+        ...initial.publicEvents,
+        { revision: 4, round: 1, kind: "night-result", playerIds: ["p4"] },
+      ],
+    };
+
+    const projection = projectClassicMafiaForPlayer(state, "p3");
+    expect(projection.votes).toEqual({ p1: "p2" });
+    expect(projection.publicEvents.at(-1)).toEqual({
+      revision: 4,
+      round: 1,
+      kind: "night-result",
+      playerIds: ["p4"],
+    });
+    expect(JSON.stringify(projection)).not.toContain("actorId");
   });
 });

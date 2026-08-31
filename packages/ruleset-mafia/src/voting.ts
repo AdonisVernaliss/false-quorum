@@ -8,7 +8,7 @@ function reject(code: string): Decision<MafiaEvent> {
 }
 
 export function decideDiscussionCommand(
-  state: MafiaGameState,
+  _state: MafiaGameState,
   actor: ActorContext,
   command: MafiaCommand,
 ): Decision<MafiaEvent> {
@@ -16,7 +16,7 @@ export function decideDiscussionCommand(
   if (actor.kind !== "system") return reject("SYSTEM_REQUIRED");
   return {
     accepted: true,
-    events: [{ type: "PhaseChanged", phase: "voting", round: state.round }],
+    events: [{ type: "PhaseChanged", phase: "voting", round: _state.round }],
   };
 }
 
@@ -37,13 +37,11 @@ function pluralityTarget(
     state.players.filter((player) => player.alive).map((player) => player.playerId),
   );
   const totals = new Map<string, number>();
-
   for (const [voterId, targetId] of Object.entries(votes)) {
     if (livingIds.has(voterId) && livingIds.has(targetId)) {
       totals.set(targetId, (totals.get(targetId) ?? 0) + 1);
     }
   }
-
   const highest = Math.max(0, ...totals.values());
   const leaders = [...totals.entries()].filter(([, total]) => total === highest);
   return highest > 0 && leaders.length === 1 ? (leaders[0]?.[0] ?? null) : null;
@@ -53,13 +51,31 @@ function resolutionEvents(
   state: MafiaGameState,
   pendingVote: Extract<MafiaEvent, { type: "VoteCast" }> | null,
 ): MafiaEvent[] {
-  const targetId = pluralityTarget(state, mergedVotes(state, pendingVote));
-  const winner = determineWinner(state.players, targetId);
+  const votes = mergedVotes(state, pendingVote);
+  const targetId = pluralityTarget(state, votes);
   const events: MafiaEvent[] = [];
+  let eliminatedId: string | null = null;
 
-  if (targetId !== null) {
-    events.push({ type: "PlayerDied", playerId: targetId, cause: "vote" });
+  if (targetId !== null && state.lawyerShields.includes(targetId)) {
+    events.push(
+      { type: "LawyerShieldConsumed", targetId },
+      { type: "VoteResolved", round: state.round, outcome: "protected", targetId },
+    );
+  } else if (targetId !== null) {
+    eliminatedId = targetId;
+    events.push(
+      { type: "PlayerDied", playerId: targetId, cause: "vote" },
+      { type: "VoteResolved", round: state.round, outcome: "eliminated", targetId },
+    );
+  } else {
+    events.push({
+      type: "VoteResolved",
+      round: state.round,
+      outcome: Object.keys(votes).length === 0 ? "no-votes" : "tie",
+    });
   }
+
+  const winner = determineWinner(state.players, eliminatedId);
   events.push(
     winner === null
       ? { type: "PhaseChanged", phase: "night", round: state.round + 1 }

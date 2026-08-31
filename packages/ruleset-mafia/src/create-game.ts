@@ -1,33 +1,34 @@
 import { createSeededRandom, type GameId, type PlayerId } from "@false-quorum/engine";
 
 import {
-  CLASSIC_MAFIA_RULESET_ID,
-  CLASSIC_MAFIA_RULESET_VERSION,
-  roleAbility,
+  MAFIA_RULESET_ID,
+  MAFIA_RULESET_VERSION,
   roleFaction,
+  type MafiaMode,
 } from "./constants.js";
-import { classicSixPreset } from "./preset.js";
+import { presetForMode } from "./preset.js";
 import type { MafiaGameState } from "./types.js";
 
-export interface CreateClassicMafiaGameInput {
+export interface CreateMafiaGameInput {
   readonly gameId: GameId;
+  readonly mode: MafiaMode;
   readonly playerIds: readonly PlayerId[];
   readonly seed: string;
 }
 
-export function createClassicMafiaGame({
+export interface CreateClassicMafiaGameInput extends Omit<CreateMafiaGameInput, "mode"> {}
+
+export function createMafiaGame({
   gameId,
+  mode,
   playerIds,
   seed,
-}: CreateClassicMafiaGameInput): MafiaGameState {
-  if (playerIds.length !== classicSixPreset.seatCount) {
-    throw new Error(`Classic Six requires exactly ${classicSixPreset.seatCount} players`);
-  }
+}: CreateMafiaGameInput): MafiaGameState {
+  const preset = presetForMode(mode, playerIds.length);
 
   if (new Set(playerIds).size !== playerIds.length) {
-    throw new Error("Classic Six requires unique player IDs");
+    throw new Error("Mafia requires unique player IDs");
   }
-
   if (
     gameId.length === 0 ||
     seed.length === 0 ||
@@ -37,13 +38,14 @@ export function createClassicMafiaGame({
   }
 
   const random = createSeededRandom(seed);
-  const roles = random.shuffle(classicSixPreset.roles);
+  const roles = random.shuffle(preset.roles);
 
   return {
     gameId,
-    rulesetId: CLASSIC_MAFIA_RULESET_ID,
-    rulesetVersion: CLASSIC_MAFIA_RULESET_VERSION,
+    rulesetId: MAFIA_RULESET_ID,
+    rulesetVersion: MAFIA_RULESET_VERSION,
     revision: 0,
+    mode,
     status: "active",
     phase: "role-reveal",
     round: 1,
@@ -51,22 +53,27 @@ export function createClassicMafiaGame({
     players: playerIds.map((playerId, index) => {
       const roleId = roles[index];
       if (roleId === undefined) throw new Error("Role assignment invariant failed");
-
       return {
         playerId,
         seat: index,
         roleId,
         factionId: roleFaction[roleId],
-        abilityId: roleAbility[roleId],
         alive: true,
         roleAcknowledged: false,
-        lastProtectedPlayerId: null,
+        usedAbilities: {},
+        lastTargets: {},
       };
     }),
-    nightActions: { kill: null, protect: null, investigate: null },
+    nightActions: [],
     nightSkips: [],
-    investigations: {},
+    privateResults: {},
+    lawyerShields: [],
     votes: {},
+    publicEvents: [{ revision: 0, round: 1, kind: "phase-start", phase: "role-reveal" }],
     winner: null,
   };
+}
+
+export function createClassicMafiaGame(input: CreateClassicMafiaGameInput): MafiaGameState {
+  return createMafiaGame({ ...input, mode: "classic" });
 }

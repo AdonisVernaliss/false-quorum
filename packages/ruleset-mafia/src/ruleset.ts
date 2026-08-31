@@ -2,20 +2,22 @@ import type { RulesetDefinition } from "@false-quorum/engine";
 
 import { getAllowedMafiaCommands } from "./allowed-commands.js";
 import { decideMafiaCommand, evolveMafiaEvent } from "./apply-command.js";
-import { CLASSIC_MAFIA_RULESET_ID, CLASSIC_MAFIA_RULESET_VERSION } from "./constants.js";
-import { projectClassicMafiaForPlayer } from "./project.js";
+import { MAFIA_RULESET_ID, MAFIA_RULESET_VERSION } from "./constants.js";
+import { projectMafiaForPlayer } from "./project.js";
 import type { MafiaCommand, MafiaEvent, MafiaGameState, PlayerProjection } from "./types.js";
 
-export const classicMafiaV1: RulesetDefinition<
+export const mafiaV2: RulesetDefinition<
   MafiaGameState,
   MafiaCommand,
   MafiaEvent,
   PlayerProjection
 > = {
-  id: CLASSIC_MAFIA_RULESET_ID,
-  version: CLASSIC_MAFIA_RULESET_VERSION,
+  id: MAFIA_RULESET_ID,
+  version: MAFIA_RULESET_VERSION,
   decide: decideMafiaCommand,
   evolve: evolveMafiaEvent,
-  project: projectClassicMafiaForPlayer,
+  project: projectMafiaForPlayer,
   getAllowedCommands: getAllowedMafiaCommands,
 };
+
+export const classicMafiaV1 = mafiaV2;

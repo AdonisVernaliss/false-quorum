@@ -6,45 +6,65 @@ import type {
   RandomState,
 } from "@false-quorum/engine";
 
-import type { MafiaAbilityId, MafiaFactionId, MafiaPhaseId, MafiaRoleId } from "./constants.js";
+import type {
+  MafiaAbilityId,
+  MafiaFactionId,
+  MafiaMode,
+  MafiaPhaseId,
+  MafiaRoleId,
+  MafiaWinnerId,
+} from "./constants.js";
 
 export interface MafiaPlayerState {
   readonly playerId: PlayerId;
   readonly seat: number;
   readonly roleId: MafiaRoleId;
   readonly factionId: MafiaFactionId;
-  readonly abilityId: MafiaAbilityId | null;
   readonly alive: boolean;
   readonly roleAcknowledged: boolean;
-  readonly lastProtectedPlayerId: PlayerId | null;
+  readonly usedAbilities: Readonly<Partial<Record<MafiaAbilityId, number>>>;
+  readonly lastTargets: Readonly<Partial<Record<MafiaAbilityId, PlayerId>>>;
 }
 
 export interface NightAction {
+  readonly abilityId: MafiaAbilityId;
   readonly actorId: PlayerId;
   readonly targetId: PlayerId;
 }
 
-export interface InvestigationRecord {
+export interface PrivateResultRecord {
   readonly round: number;
+  readonly abilityId: "investigate" | "find-commissioner";
   readonly targetId: PlayerId;
-  readonly result: "MAFIA" | "NOT_MAFIA";
+  readonly result: "THREAT" | "NOT_THREAT" | "COMMISSIONER" | "NOT_COMMISSIONER";
+}
+
+export interface MafiaPublicEvent {
+  readonly revision: number;
+  readonly round: number;
+  readonly kind: "phase-start" | "night-result" | "vote-result" | "game-ended";
+  readonly phase?: MafiaPhaseId;
+  readonly playerIds?: readonly PlayerId[];
+  readonly outcome?: "eliminated" | "protected" | "tie" | "no-votes";
+  readonly winner?: MafiaWinnerId;
 }
 
 export interface MafiaGameState extends GameState {
+  readonly rulesetId: "mafia";
+  readonly rulesetVersion: "2.0.0";
+  readonly mode: MafiaMode;
   readonly status: "active" | "ended";
   readonly phase: MafiaPhaseId;
   readonly round: number;
   readonly randomState: RandomState;
   readonly players: readonly MafiaPlayerState[];
-  readonly nightActions: Readonly<{
-    kill: NightAction | null;
-    protect: NightAction | null;
-    investigate: NightAction | null;
-  }>;
+  readonly nightActions: readonly NightAction[];
   readonly nightSkips: readonly PlayerId[];
-  readonly investigations: Readonly<Record<PlayerId, readonly InvestigationRecord[]>>;
+  readonly privateResults: Readonly<Record<PlayerId, readonly PrivateResultRecord[]>>;
+  readonly lawyerShields: readonly PlayerId[];
   readonly votes: Readonly<Record<PlayerId, PlayerId>>;
-  readonly winner: MafiaFactionId | null;
+  readonly publicEvents: readonly MafiaPublicEvent[];
+  readonly winner: MafiaWinnerId | null;
 }
 
 export type MafiaCommand =
@@ -71,16 +91,21 @@ export type MafiaEvent =
       readonly actorId: PlayerId;
       readonly targetId: PlayerId;
     })
+  | (GameEventPayload & { readonly type: "NightActionSkipped"; readonly actorId: PlayerId })
   | (GameEventPayload & {
-      readonly type: "NightActionSkipped";
-      readonly abilityId: MafiaAbilityId;
+      readonly type: "PrivateResultResolved";
+      readonly abilityId: PrivateResultRecord["abilityId"];
       readonly actorId: PlayerId;
+      readonly targetId: PlayerId;
+      readonly result: PrivateResultRecord["result"];
     })
   | (GameEventPayload & {
-      readonly type: "InvestigationResolved";
-      readonly investigatorId: PlayerId;
+      readonly type: "LawyerShieldApplied";
       readonly targetId: PlayerId;
-      readonly result: InvestigationRecord["result"];
+    })
+  | (GameEventPayload & {
+      readonly type: "LawyerShieldConsumed";
+      readonly targetId: PlayerId;
     })
   | (GameEventPayload & {
       readonly type: "PlayerDied";
@@ -88,14 +113,22 @@ export type MafiaEvent =
       readonly cause: "night" | "vote";
     })
   | (GameEventPayload & {
+      readonly type: "NightResolved";
+      readonly round: number;
+      readonly diedPlayerIds: readonly PlayerId[];
+    })
+  | (GameEventPayload & {
       readonly type: "VoteCast";
       readonly voterId: PlayerId;
       readonly targetId: PlayerId;
     })
   | (GameEventPayload & {
-      readonly type: "GameEnded";
-      readonly winner: MafiaFactionId;
-    });
+      readonly type: "VoteResolved";
+      readonly round: number;
+      readonly outcome: "eliminated" | "protected" | "tie" | "no-votes";
+      readonly targetId?: PlayerId;
+    })
+  | (GameEventPayload & { readonly type: "GameEnded"; readonly winner: MafiaWinnerId });
 
 export interface PublicPlayer {
   readonly playerId: PlayerId;
@@ -106,6 +139,7 @@ export interface PublicPlayer {
 export interface PlayerProjection {
   readonly gameId: string;
   readonly revision: number;
+  readonly mode: MafiaMode;
   readonly status: MafiaGameState["status"];
   readonly phase: MafiaPhaseId;
   readonly round: number;
@@ -114,11 +148,15 @@ export interface PlayerProjection {
   readonly privateRole: Readonly<{
     roleId: MafiaRoleId;
     factionId: MafiaFactionId;
-    abilityId: MafiaAbilityId | null;
+    abilityIds: readonly MafiaAbilityId[];
+    allyIds: readonly PlayerId[];
   }> | null;
-  readonly investigations: readonly InvestigationRecord[];
+  readonly privateResults: readonly PrivateResultRecord[];
+  readonly nightActionStatus: "pending" | "submitted" | "skipped" | "not-required" | null;
+  readonly votes: Readonly<Record<PlayerId, PlayerId>>;
+  readonly publicEvents: readonly MafiaPublicEvent[];
   readonly result: Readonly<{
-    winner: MafiaFactionId;
+    winner: MafiaWinnerId;
     roles: readonly Readonly<{ playerId: PlayerId; roleId: MafiaRoleId }>[];
   }> | null;
 }

@@ -160,7 +160,9 @@ describe("night actions", () => {
       ...initial,
       round: 2,
       players: initial.players.map((player) =>
-        player.playerId === doctorId ? { ...player, lastProtectedPlayerId: protectedId } : player,
+        player.playerId === doctorId
+          ? { ...player, lastTargets: { ...player.lastTargets, protect: protectedId } }
+          : player,
       ),
     };
 
@@ -187,13 +189,13 @@ describe("night actions", () => {
 
     expect(state.phase).toBe("discussion");
     expect(state.players.find((player) => player.playerId === targetId)?.alive).toBe(true);
-    expect(state.investigations[commissionerId]).toEqual([
-      { round: 1, targetId: mafiaId, result: "MAFIA" },
+    expect(state.privateResults[commissionerId]).toEqual([
+      { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
     ]);
-    expect(engine.projectForPlayer(state, commissionerId).investigations).toEqual([
-      { round: 1, targetId: mafiaId, result: "MAFIA" },
+    expect(engine.projectForPlayer(state, commissionerId).privateResults).toEqual([
+      { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
     ]);
-    expect(engine.projectForPlayer(state, targetId).investigations).toEqual([]);
+    expect(engine.projectForPlayer(state, targetId).privateResults).toEqual([]);
   });
 
   test("resolves a submitted investigation even when that actor dies in the same night", () => {
@@ -208,10 +210,10 @@ describe("night actions", () => {
     state = useAbility(state, commissionerId, "investigate", mafiaId);
 
     expect(state.players.find((player) => player.playerId === commissionerId)?.alive).toBe(false);
-    expect(state.investigations[commissionerId]).toEqual([
-      { round: 1, targetId: mafiaId, result: "MAFIA" },
+    expect(state.privateResults[commissionerId]).toEqual([
+      { round: 1, abilityId: "investigate", targetId: mafiaId, result: "THREAT" },
     ]);
-    expect(engine.projectForPlayer(state, commissionerId).investigations).toEqual([]);
+    expect(engine.projectForPlayer(state, commissionerId).privateResults).toEqual([]);
   });
 
   test("lets only the system expire night and records skips before resolution", () => {

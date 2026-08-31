@@ -1,27 +1,7 @@
 import type { PlayerId } from "@false-quorum/engine";
 
-import type { MafiaAbilityId } from "./constants.js";
-import { nightActionForAbility } from "./night.js";
+import { abilityIdsForPlayer, validateAbilityTarget } from "./night.js";
 import type { MafiaCommand, MafiaGameState } from "./types.js";
-
-function allowedTargets(
-  state: MafiaGameState,
-  playerId: PlayerId,
-  abilityId: MafiaAbilityId,
-): readonly PlayerId[] {
-  const player = state.players.find((candidate) => candidate.playerId === playerId);
-  return state.players
-    .filter((target) => {
-      if (!target.alive) return false;
-      if ((abilityId === "kill" || abilityId === "investigate") && target.playerId === playerId) {
-        return false;
-      }
-      if (abilityId === "protect" && target.playerId === player?.lastProtectedPlayerId)
-        return false;
-      return true;
-    })
-    .map((target) => target.playerId);
-}
 
 export function getAllowedMafiaCommands(
   state: MafiaGameState,
@@ -34,18 +14,25 @@ export function getAllowedMafiaCommands(
     return [{ type: "ACKNOWLEDGE_ROLE" }];
   }
 
-  if (
-    state.phase === "night" &&
-    player.abilityId !== null &&
-    nightActionForAbility(state.nightActions, player.abilityId) === null &&
-    !state.nightSkips.includes(player.playerId)
-  ) {
+  if (state.phase === "night") {
+    const submitted =
+      state.nightActions.some((action) => action.actorId === playerId) ||
+      state.nightSkips.includes(playerId);
+    const abilityIds = abilityIdsForPlayer(state, playerId);
+    if (submitted || abilityIds.length === 0) return [];
+
     return [
-      ...allowedTargets(state, player.playerId, player.abilityId).map<MafiaCommand>((targetId) => ({
-        type: "USE_ABILITY",
-        abilityId: player.abilityId as MafiaAbilityId,
-        targetId,
-      })),
+      ...abilityIds.flatMap<MafiaCommand>((abilityId) =>
+        state.players
+          .filter(
+            (target) => validateAbilityTarget(state, playerId, abilityId, target.playerId) === null,
+          )
+          .map((target) => ({
+            type: "USE_ABILITY",
+            abilityId,
+            targetId: target.playerId,
+          })),
+      ),
       { type: "SKIP_ACTION" },
     ];
   }
