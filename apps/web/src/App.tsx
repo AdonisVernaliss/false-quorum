@@ -40,6 +40,10 @@ function errorTranslationKey(error: unknown): TranslationKey {
       return "rateLimited";
     case "PLAYERS_NOT_READY":
       return "playersNotReady";
+    case "GAME_NOT_RUNNING":
+    case "GAME_NOT_PAUSED":
+    case "GAME_NOT_FINISHED":
+      return "gameControlError";
     default:
       return "connectionError";
   }
@@ -95,8 +99,9 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
       onProjection: setProjection,
       onSession(session) {
         setPlayerId(session.playerId);
+        setRoom(session.room);
         setMessages([...session.messages]);
-        if (session.game !== null) setProjection(session.game);
+        setProjection(session.game);
       },
       onReplaced() {
         setReplaced(true);
@@ -244,8 +249,33 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
           locale={locale}
           t={t}
           messages={messages}
+          isHost={playerId === room.hostPlayerId}
+          busy={busy}
           onCommand={sendCommand}
           onChat={sendChat}
+          onPause={() =>
+            run(async () => {
+              setRoom(await api.pauseGame(room.code));
+            })
+          }
+          onResume={() =>
+            run(async () => {
+              setRoom(await api.resumeGame(room.code));
+            })
+          }
+          onFinish={() =>
+            run(async () => {
+              setRoom(await api.finishGame(room.code));
+            })
+          }
+          onNewGame={() =>
+            run(async () => {
+              const reset = await api.newGame(room.code);
+              setRoom(reset);
+              setProjection(null);
+              setMessages([]);
+            })
+          }
         />
       )}
     </div>

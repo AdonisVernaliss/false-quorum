@@ -8,8 +8,14 @@ interface GameViewProps {
   readonly locale: Locale;
   readonly t: (key: TranslationKey) => string;
   readonly messages: readonly ChatMessageDto[];
+  readonly isHost: boolean;
+  readonly busy: boolean;
   readonly onCommand: (command: GameCommand) => Promise<boolean>;
   readonly onChat: (message: string) => Promise<boolean>;
+  readonly onPause: () => Promise<void>;
+  readonly onResume: () => Promise<void>;
+  readonly onFinish: () => Promise<void>;
+  readonly onNewGame: () => Promise<void>;
 }
 
 function phaseKey(phase: PlayerProjectionDto["phase"]): TranslationKey {
@@ -92,10 +98,24 @@ function useCountdown(
   };
 }
 
-export function GameView({ projection, locale, t, messages, onCommand, onChat }: GameViewProps) {
+export function GameView({
+  projection,
+  locale,
+  t,
+  messages,
+  isHost,
+  busy,
+  onCommand,
+  onChat,
+  onPause,
+  onResume,
+  onFinish,
+  onNewGame,
+}: GameViewProps) {
   const [roleRevealed, setRoleRevealed] = useState(false);
   const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
+  const [confirmFinish, setConfirmFinish] = useState(false);
   const [pendingCommand, setPendingCommand] = useState<string | null>(null);
   const [optimisticVoteId, setOptimisticVoteId] = useState<string | null>(null);
   const countdown = useCountdown(projection.phaseEndsAt, projection.phaseDurationSeconds);
@@ -119,6 +139,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
   const showVoteRecord =
     projection.phase === "voting" ||
     (latestOutcome?.kind === "vote-result" && Object.keys(projection.votes).length > 0);
+  const interactive = projection.controlStatus === "running" && projection.status === "active";
 
   useEffect(() => {
     setPendingCommand(null);
@@ -174,7 +195,102 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
       .finally(() => setSending(false));
   };
 
+  const gameControls = (status: "running" | "paused" | "completed" | "aborted") => {
+    const finished = status === "completed" || status === "aborted";
+    if (status === "running" && !isHost) return null;
+    return (
+      <section className={`game-control panel control-${status}`} aria-live="polite">
+        {status !== "completed" ? (
+          <div>
+            <p className="eyebrow">{finished ? t("finalVerdict") : t("gameControls")}</p>
+            {status === "paused" ? <h2>{t("pausedTitle")}</h2> : null}
+            {status === "paused" ? <p>{t("pausedBody")}</p> : null}
+            {status === "aborted" ? <h2>{t("endedEarlyTitle")}</h2> : null}
+            {status === "aborted" ? <p>{t("endedEarlyBody")}</p> : null}
+            {finished && !isHost ? <p>{t("waitingForHost")}</p> : null}
+          </div>
+        ) : !isHost ? (
+          <p>{t("waitingForHost")}</p>
+        ) : null}
+        {isHost ? (
+          <div className="control-actions">
+            {status === "running" ? (
+              <button type="button" disabled={busy} onClick={() => void onPause()}>
+                {t("pauseGame")}
+              </button>
+            ) : null}
+            {status === "paused" ? (
+              <button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => void onResume()}
+              >
+                {t("resumeGame")}
+              </button>
+            ) : null}
+            {status === "running" || status === "paused" ? (
+              confirmFinish ? (
+                <>
+                  <button
+                    className="danger"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onFinish()}
+                  >
+                    {t("confirmEndGame")}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setConfirmFinish(false)}>
+                    {t("cancel")}
+                  </button>
+                </>
+              ) : (
+                <button type="button" disabled={busy} onClick={() => setConfirmFinish(true)}>
+                  {t("endGame")}
+                </button>
+              )
+            ) : null}
+            {finished ? (
+              <button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => void onNewGame()}
+              >
+                {t("newGame")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+    );
+  };
+
+  if (projection.controlStatus === "aborted") {
+    return (
+      <main className="lifecycle shell">
+        <section className="verdict aborted panel">
+          <div className="verdict-mark" aria-hidden="true">
+            ×
+          </div>
+          {gameControls("aborted")}
+        </section>
+        <footer>{locale.toUpperCase()} · FALSE QUORUM</footer>
+      </main>
+    );
+  }
+
   if (projection.phase === "role-reveal" && !roleRevealed) {
+    if (projection.controlStatus === "paused") {
+      return (
+        <main className="sealed shell paused-seal">
+          <div className="seal" aria-hidden="true">
+            <span>Ⅱ</span>
+          </div>
+          {gameControls("paused")}
+        </main>
+      );
+    }
     return (
       <main className="sealed shell">
         <p className="eyebrow">{t("confidential")}</p>
@@ -186,6 +302,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         <button className="primary" type="button" onClick={() => setRoleRevealed(true)}>
           {t("revealRole")}
         </button>
+        {gameControls("running")}
       </main>
     );
   }
@@ -202,7 +319,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
   );
 
   return (
-    <main className={`game shell phase-${projection.phase}`}>
+    <main className={`game shell phase-${projection.phase} control-${projection.controlStatus}`}>
       <header className="phase-header">
         <div>
           <p className="eyebrow">{t("phase")}</p>
@@ -210,23 +327,45 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
           <p className="phase-summary">{t(phaseIntroKey(projection.phase))}</p>
         </div>
         <div
-          className={`timer-card ${countdown.remaining !== null && countdown.remaining <= 10 ? "urgent" : ""}`}
+          className={`timer-card ${
+            projection.controlStatus === "paused"
+              ? "paused"
+              : countdown.remaining !== null && countdown.remaining <= 10
+                ? "urgent"
+                : ""
+          }`}
           aria-live="polite"
         >
-          <span>{t("timeRemaining")}</span>
-          <time>{countdown.expired ? "00:00" : (countdown.label ?? "—")}</time>
+          <span>
+            {projection.controlStatus === "paused" ? t("pausedTitle") : t("timeRemaining")}
+          </span>
+          <time>
+            {projection.controlStatus === "paused"
+              ? "Ⅱ"
+              : countdown.expired
+                ? "00:00"
+                : (countdown.label ?? "—")}
+          </time>
           <div className="timer-track" aria-hidden="true">
             <span style={{ transform: `scaleX(${countdown.progress})` }} />
           </div>
           <small>
-            {countdown.expired
-              ? t("confirmingPhase")
-              : countdown.label === null
-                ? t("waitingDeadline")
-                : ""}
+            {projection.controlStatus === "paused"
+              ? t("pausedBody")
+              : countdown.expired
+                ? t("confirmingPhase")
+                : countdown.label === null
+                  ? t("waitingDeadline")
+                  : ""}
           </small>
         </div>
       </header>
+
+      {projection.controlStatus === "paused"
+        ? gameControls("paused")
+        : projection.controlStatus === "running"
+          ? gameControls("running")
+          : null}
 
       <section
         className="phase-stage"
@@ -355,20 +494,26 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
       ) : null}
 
       {projection.result === null ? null : (
-        <section className="result panel">
-          <p className="eyebrow">{t("winner")}</p>
+        <section className="result verdict panel">
+          <div className="verdict-mark" aria-hidden="true">
+            FQ
+          </div>
+          <p className="eyebrow">{t("finalVerdict")}</p>
           <h2>{factionName(projection.result.winner, t)}</h2>
-          <ol>
+          <p className="verdict-copy">{t("endedIntro")}</p>
+          <ol className="role-verdicts">
             {projection.result.roles.map((entry) => (
               <li key={entry.playerId}>
-                {playerNames.get(entry.playerId)} — {t(entry.roleId)}
+                <span>{playerNames.get(entry.playerId)}</span>
+                <strong>{t(entry.roleId)}</strong>
               </li>
             ))}
           </ol>
+          {gameControls("completed")}
         </section>
       )}
 
-      {projection.phase === "discussion" ? (
+      {projection.phase === "discussion" && interactive ? (
         <section className="protocol panel">
           <p className="eyebrow">{t("protocol")}</p>
           <div className="messages" aria-live="polite">
@@ -407,7 +552,7 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         </ol>
       </section>
 
-      {projection.phase === "night" && projection.nightActionStatus !== "pending" ? (
+      {interactive && projection.phase === "night" && projection.nightActionStatus !== "pending" ? (
         <div className="action-status" role="status">
           {t(
             projection.nightActionStatus === "submitted"
@@ -419,9 +564,10 @@ export function GameView({ projection, locale, t, messages, onCommand, onChat }:
         </div>
       ) : null}
 
-      {acknowledgeCommand === undefined &&
-      abilityIds.length === 0 &&
-      skipCommand === undefined ? null : (
+      {!interactive ||
+      (acknowledgeCommand === undefined &&
+        abilityIds.length === 0 &&
+        skipCommand === undefined) ? null : (
         <section className="action-sheet">
           <p className="eyebrow">{t("actions")}</p>
           {acknowledgeCommand === undefined ? null : (

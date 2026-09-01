@@ -99,6 +99,7 @@ describe("False Quorum App", () => {
 
     expect(screen.getByText("Sealed dossier")).toBeVisible();
     expect(screen.queryByText("Doctor")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Pause game" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Reveal role" }));
     expect(screen.getByText("Doctor")).toBeVisible();
     expect(screen.getByRole("button", { name: "Confirm role" })).toBeVisible();
@@ -130,6 +131,74 @@ describe("False Quorum App", () => {
       />,
     );
     expect(screen.getByText("Reconnecting")).toBeVisible();
+  });
+
+  test("gives the host clear pause and early-finish controls", () => {
+    render(<App initialRoom={room} initialProjection={projection({ phase: "discussion" })} />);
+
+    expect(screen.getByRole("button", { name: "Pause game" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "End game" })).toBeVisible();
+  });
+
+  test("turns a paused game into a non-interactive table with a resume action", () => {
+    render(
+      <App
+        initialRoom={room}
+        initialProjection={projection({
+          controlStatus: "paused",
+          phase: "role-reveal",
+          allowedCommands: [{ type: "ACKNOWLEDGE_ROLE" }],
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Game paused" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Resume game" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Confirm role" })).not.toBeInTheDocument();
+  });
+
+  test("offers a new game after an early finish without revealing hidden roles", () => {
+    render(
+      <App
+        initialRoom={room}
+        initialProjection={projection({
+          controlStatus: "aborted",
+          phase: "night",
+          allowedCommands: [],
+          result: null,
+        })}
+      />,
+    );
+
+    expect(screen.getByRole("heading", { name: "Game ended early" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New game" })).toBeVisible();
+    expect(screen.queryByText("Mafia — Player 2")).not.toBeInTheDocument();
+  });
+
+  test("shows only the final verdict controls after a natural game ending", () => {
+    render(
+      <App
+        initialRoom={room}
+        initialProjection={projection({
+          controlStatus: "completed",
+          status: "ended",
+          phase: "ended",
+          allowedCommands: [],
+          result: {
+            winner: "town",
+            roles: room.members.map((member, index) => ({
+              playerId: member.playerId,
+              roleId: index === 1 ? "mafia" : "civilian",
+            })),
+          },
+        })}
+      />,
+    );
+
+    expect(screen.getByText("Final verdict")).toBeVisible();
+    expect(screen.getByRole("button", { name: "New game" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Pause game" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "End game" })).not.toBeInTheDocument();
   });
 
   test("shows an immediate, visible vote selection and the public tally", () => {

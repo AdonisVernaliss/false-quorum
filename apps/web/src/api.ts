@@ -91,3 +91,27 @@ export async function startGame(roomCode: string): Promise<RoomDto> {
   }
   return roomResponseSchema.shape.room.parse(body.room);
 }
+
+async function controlGame(roomCode: string, action: string): Promise<RoomDto> {
+  const body = await request(`/api/rooms/${roomCode}/${action}`, {
+    method: "POST",
+    body: JSON.stringify({ protocolVersion: PROTOCOL_VERSION }),
+  });
+  return roomResponseSchema.parse(body).room;
+}
+
+export function pauseGame(roomCode: string): Promise<RoomDto> {
+  return controlGame(roomCode, "pause");
+}
+
+export function resumeGame(roomCode: string): Promise<RoomDto> {
+  return controlGame(roomCode, "resume");
+}
+
+export function finishGame(roomCode: string): Promise<RoomDto> {
+  return controlGame(roomCode, "finish");
+}
+
+export function newGame(roomCode: string): Promise<RoomDto> {
+  return controlGame(roomCode, "new-game");
+}

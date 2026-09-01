@@ -42,6 +42,17 @@ button.primary:hover {
   background: linear-gradient(135deg, #c53346, #8a1826);
 }
 
+button.danger {
+  border-color: rgb(187 59 69 / 72%);
+  color: #ffdce0;
+  background: linear-gradient(135deg, rgb(119 25 37 / 92%), rgb(66 14 22 / 96%));
+}
+
+button.danger:hover {
+  border-color: #e06772;
+  background: linear-gradient(135deg, rgb(145 32 46 / 96%), rgb(80 16 26 / 98%));
+}
+
 input {
   border-color: var(--line-strong);
   border-radius: 0;
@@ -506,6 +517,23 @@ button:focus-visible {
   background: rgb(194 165 107 / 4%);
 }
 
+.timer-card.paused {
+  border-color: var(--gold);
+  background: linear-gradient(135deg, rgb(194 165 107 / 12%), transparent 68%), rgb(12 10 9 / 96%);
+  box-shadow: inset 0 0 0 1px rgb(194 165 107 / 8%);
+}
+
+.timer-card.paused time {
+  font-family: var(--serif);
+  font-size: 1.55rem;
+  letter-spacing: 0.16em;
+}
+
+.timer-card.paused .timer-track span {
+  transform: scaleX(1) !important;
+  background: repeating-linear-gradient(90deg, var(--gold) 0 4px, transparent 4px 8px);
+}
+
 .round {
   color: var(--gold-soft);
   letter-spacing: 0.14em;
@@ -674,6 +702,183 @@ button:focus-visible {
   border-color: var(--gold-soft);
 }
 
+.game-control {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+  border-color: rgb(194 165 107 / 42%);
+  padding: clamp(1rem, 3vw, 1.35rem);
+  background: linear-gradient(115deg, rgb(194 165 107 / 8%), transparent 54%), rgb(15 12 12 / 96%);
+}
+
+.game-control h2 {
+  max-width: 18ch;
+  margin-bottom: 0.35rem;
+  color: #f5ead8;
+  font-size: clamp(1.8rem, 7vw, 2.8rem);
+  text-wrap: balance;
+}
+
+.game-control p:last-child {
+  max-width: 46rem;
+  margin-bottom: 0;
+  color: #c0b3a2;
+  line-height: 1.55;
+}
+
+.control-actions {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.55rem;
+}
+
+.control-actions button {
+  min-width: 0;
+  white-space: normal;
+}
+
+.game > .game-control {
+  margin-bottom: 1rem;
+}
+
+.game.control-paused .phase-stage,
+.game.control-paused .table,
+.game.control-paused .dossier,
+.game.control-paused .event-log,
+.game.control-paused .vote-record {
+  filter: saturate(0.58);
+}
+
+.game.control-paused .phase-stage {
+  border-color: var(--gold-soft);
+  background: linear-gradient(120deg, rgb(194 165 107 / 9%), transparent 62%), #12100f;
+}
+
+.lifecycle {
+  display: grid;
+  min-height: calc(100dvh - 2rem);
+  place-content: center;
+  padding-bottom: 2rem;
+}
+
+.lifecycle > footer {
+  margin-top: 1rem;
+}
+
+.verdict {
+  width: min(100%, 38rem);
+  margin-inline: auto;
+  border-color: rgb(194 165 107 / 58%);
+  padding: clamp(1.25rem, 5vw, 2.25rem);
+  background:
+    radial-gradient(circle at 90% 0%, rgb(157 32 48 / 18%), transparent 18rem),
+    linear-gradient(145deg, rgb(255 255 255 / 3%), transparent 42%), #120e0f;
+  box-shadow: 0 34px 100px rgb(0 0 0 / 58%);
+}
+
+.verdict-mark {
+  display: grid;
+  width: 4.75rem;
+  height: 4.75rem;
+  margin-bottom: 1.25rem;
+  place-items: center;
+  border: 1px solid var(--gold-soft);
+  border-radius: 50%;
+  color: var(--gold);
+  background: radial-gradient(circle, rgb(157 32 48 / 15%), transparent 68%);
+  box-shadow:
+    0 0 0 5px rgb(194 165 107 / 4%),
+    0 0 0 6px rgb(194 165 107 / 17%);
+  font-family: var(--serif);
+  font-size: 1.25rem;
+}
+
+.verdict.aborted .verdict-mark {
+  border-color: rgb(187 59 69 / 72%);
+  color: #dc6570;
+  font-size: 2rem;
+}
+
+.verdict > h2 {
+  color: #f6ead7;
+  font-size: clamp(2.4rem, 10vw, 4.5rem);
+  line-height: 0.96;
+  text-wrap: balance;
+}
+
+.verdict-copy {
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.role-verdicts {
+  display: grid;
+  margin: 1.25rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.role-verdicts li {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, auto);
+  gap: 0.75rem;
+  border-top: 1px solid var(--line);
+  padding: 0.7rem 0;
+}
+
+.role-verdicts li:last-child {
+  border-bottom: 1px solid var(--line);
+}
+
+.role-verdicts span {
+  min-width: 0;
+  color: #ddd0bd;
+}
+
+.role-verdicts strong {
+  color: var(--gold);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-align: right;
+  text-transform: uppercase;
+}
+
+.result.verdict {
+  width: 100%;
+}
+
+.result.verdict .game-control {
+  margin-top: 1.5rem;
+  border-right: 0;
+  border-left: 0;
+  padding-inline: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.result.verdict .game-control::after {
+  display: none;
+}
+
+.paused-seal .game-control {
+  width: min(100%, 34rem);
+  margin-inline: auto;
+  text-align: left;
+}
+
+.sealed > .game-control {
+  width: min(100%, 34rem);
+  margin: 1.25rem auto 0;
+  text-align: left;
+}
+
+.sealed > .game-control button {
+  width: auto;
+  margin: 0;
+}
+
 .action-sheet {
   border-color: var(--gold-soft);
   background: rgb(12 9 10 / 94%);
@@ -720,6 +925,10 @@ footer {
     align-items: start;
   }
 
+  .game > .game-control {
+    grid-column: 1 / -1;
+  }
+
   .action-sheet {
     bottom: 1rem;
   }
@@ -749,6 +958,20 @@ footer {
     justify-content: flex-end;
     text-align: right;
   }
+
+  .verdict,
+  .game-control {
+    padding: 1rem;
+  }
+
+  .role-verdicts li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.2rem;
+  }
+
+  .role-verdicts strong {
+    text-align: left;
+  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -763,6 +986,10 @@ footer {
   .landing-mark,
   .seal {
     animation: seal-arrive 700ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .verdict {
+    animation: verdict-arrival 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 }
 
@@ -789,5 +1016,12 @@ footer {
   from {
     opacity: 0;
     transform: scale(0.88) rotate(-4deg);
+  }
+}
+
+@keyframes verdict-arrival {
+  from {
+    opacity: 0;
+    transform: translateY(0.8rem) scale(0.985);
   }
 }

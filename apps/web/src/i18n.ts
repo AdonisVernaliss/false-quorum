@@ -30,6 +30,19 @@ const en = {
   markReady: "Mark ready",
   fillSeats: "Fill empty seats",
   startGame: "Start game",
+  gameControls: "Game controls",
+  pauseGame: "Pause game",
+  resumeGame: "Resume game",
+  endGame: "End game",
+  confirmEndGame: "Confirm early finish",
+  cancel: "Cancel",
+  pausedTitle: "Game paused",
+  pausedBody: "The server timer is frozen. Decisions remain locked until the host resumes.",
+  endedEarlyTitle: "Game ended early",
+  endedEarlyBody: "The host closed this game without revealing its hidden record.",
+  newGame: "New game",
+  waitingForHost: "Waiting for the host to prepare the next game.",
+  finalVerdict: "Final verdict",
   sealedDossier: "Sealed dossier",
   confidential: "Confidential",
   revealRole: "Reveal role",
@@ -116,6 +129,7 @@ const en = {
   sessionExpired: "Your session is no longer valid. Rejoin the room.",
   rateLimited: "Too many attempts. Wait a minute and try again.",
   playersNotReady: "Every selected seat must be filled and ready before the game starts.",
+  gameControlError: "The game state changed. Refresh the current controls and try again.",
 } as const;
 
 type Messages = Record<keyof typeof en, string>;
@@ -150,6 +164,19 @@ const ru: Messages = {
   markReady: "Я готов",
   fillSeats: "Заполнить свободные места",
   startGame: "Начать игру",
+  gameControls: "Управление игрой",
+  pauseGame: "Поставить на паузу",
+  resumeGame: "Продолжить игру",
+  endGame: "Завершить игру",
+  confirmEndGame: "Подтвердить завершение",
+  cancel: "Отмена",
+  pausedTitle: "Игра приостановлена",
+  pausedBody: "Серверный таймер остановлен. Решения заблокированы до продолжения игры.",
+  endedEarlyTitle: "Игра завершена досрочно",
+  endedEarlyBody: "Ведущий закрыл игру без раскрытия скрытого протокола.",
+  newGame: "Новая игра",
+  waitingForHost: "Ожидаем, пока ведущий подготовит следующую игру.",
+  finalVerdict: "Окончательный вердикт",
   sealedDossier: "Запечатанное досье",
   confidential: "Конфиденциально",
   revealRole: "Открыть роль",
@@ -236,6 +263,7 @@ const ru: Messages = {
   sessionExpired: "Сессия больше недействительна. Войдите в комнату снова.",
   rateLimited: "Слишком много попыток. Подождите минуту и повторите.",
   playersNotReady: "Все выбранные места должны быть заняты и готовы к началу игры.",
+  gameControlError: "Состояние игры изменилось. Обновите управление и повторите действие.",
 };
 
 const de: Messages = {
@@ -268,6 +296,20 @@ const de: Messages = {
   markReady: "Bereit melden",
   fillSeats: "Freie Plätze füllen",
   startGame: "Spiel starten",
+  gameControls: "Spielsteuerung",
+  pauseGame: "Spiel pausieren",
+  resumeGame: "Spiel fortsetzen",
+  endGame: "Spiel beenden",
+  confirmEndGame: "Vorzeitiges Ende bestätigen",
+  cancel: "Abbrechen",
+  pausedTitle: "Spiel pausiert",
+  pausedBody: "Der Servertimer steht still. Entscheidungen bleiben bis zur Fortsetzung gesperrt.",
+  endedEarlyTitle: "Spiel vorzeitig beendet",
+  endedEarlyBody:
+    "Der Gastgeber hat dieses Spiel ohne Offenlegung des verborgenen Protokolls beendet.",
+  newGame: "Neues Spiel",
+  waitingForHost: "Der Gastgeber bereitet das nächste Spiel vor.",
+  finalVerdict: "Endgültiges Urteil",
   sealedDossier: "Versiegeltes Dossier",
   confidential: "Vertraulich",
   revealRole: "Rolle enthüllen",
@@ -354,6 +396,8 @@ const de: Messages = {
   sessionExpired: "Die Sitzung ist nicht mehr gültig. Tritt dem Raum erneut bei.",
   rateLimited: "Zu viele Versuche. Warte eine Minute und versuche es erneut.",
   playersNotReady: "Alle gewählten Plätze müssen besetzt und startbereit sein.",
+  gameControlError:
+    "Der Spielstatus hat sich geändert. Aktualisiere die Steuerung und versuche es erneut.",
 };
 
 const dictionaries: Readonly<Record<Locale, Messages>> = { de, en, ru };
