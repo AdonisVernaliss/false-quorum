@@ -36,6 +36,13 @@ async function createFullHumanRoom() {
   return { ...harness, host, members };
 }
 
+type ControllableRooms = RoomService & {
+  pauseGame(token: string): Promise<{ readonly game: { readonly lifecycleStatus: string } }>;
+  resumeGame(token: string): Promise<{ readonly game: { readonly lifecycleStatus: string } }>;
+  finishGame(token: string): Promise<{ readonly game: { readonly lifecycleStatus: string } }>;
+  resetForNewGame(token: string): Promise<{ readonly status: string; readonly gameId: null }>;
+};
+
 describe("room and session services", () => {
   test("allocates the selected number of seats and stores only session token digests", async () => {
     const { rooms, sessions, store } = createHarness();
@@ -146,9 +153,82 @@ describe("room and session services", () => {
     expect(store.snapshot().games).toHaveLength(1);
     expect(store.snapshot().rooms[0]).toMatchObject({ status: "active" });
   });
+
+  test("lets only the host pause and resume the current game", async () => {
+    const { rooms, store, host, members } = await createFullHumanRoom();
+    await rooms.startGame(host.sessionToken);
+    const controls = rooms as ControllableRooms;
+    const guest = members[1];
+    if (guest === undefined) throw new Error("Missing guest");
+
+    await expect(controls.pauseGame(guest.sessionToken)).rejects.toThrow("HOST_REQUIRED");
+    await expect(controls.pauseGame(host.sessionToken)).resolves.toMatchObject({
+      game: { lifecycleStatus: "paused" },
+    });
+    expect(store.snapshot().games[0]).toMatchObject({ lifecycleStatus: "paused" });
+    await expect(controls.pauseGame(host.sessionToken)).rejects.toThrow("GAME_NOT_RUNNING");
+
+    await expect(controls.resumeGame(host.sessionToken)).resolves.toMatchObject({
+      game: { lifecycleStatus: "running" },
+    });
+    expect(store.snapshot().games[0]).toMatchObject({ lifecycleStatus: "running" });
+  });
+
+  test("finishes a running game early and resets the same room for a new game", async () => {
+    const { rooms, store, host, members } = await createFullHumanRoom();
+    const started = await rooms.startGame(host.sessionToken);
+    const controls = rooms as ControllableRooms;
+
+    await expect(controls.resetForNewGame(host.sessionToken)).rejects.toThrow("GAME_NOT_FINISHED");
+    await expect(controls.finishGame(host.sessionToken)).resolves.toMatchObject({
+      game: { gameId: started.game.gameId, lifecycleStatus: "aborted" },
+    });
+
+    const reset = await controls.resetForNewGame(host.sessionToken);
+    expect(reset).toMatchObject({
+      roomId: host.room.roomId,
+      code: host.room.code,
+      status: "lobby",
+      gameId: null,
+    });
+    expect(reset.members.filter((member) => member.controller === "human")).toHaveLength(6);
+    expect(reset.members.every((member) => !member.ready)).toBe(true);
+    expect(store.snapshot().games).toHaveLength(1);
+    expect(store.snapshot().games[0]).toMatchObject({ lifecycleStatus: "aborted" });
+
+    for (const member of members) await rooms.setReady(member.sessionToken, true);
+    const restarted = await rooms.startGame(host.sessionToken);
+    expect(restarted.game.gameId).not.toBe(started.game.gameId);
+    expect(store.snapshot().games).toHaveLength(2);
+  });
 });
 
 describe("game command service", () => {
+  test("rejects commands while paused and accepts them after the host resumes", async () => {
+    const { commands, rooms, host } = await createFullHumanRoom();
+    const started = await rooms.startGame(host.sessionToken);
+    await rooms.pauseGame(host.sessionToken);
+
+    await expect(
+      commands.applyGameCommand(host.sessionToken, {
+        commandId: "paused-command",
+        gameId: started.game.gameId,
+        expectedRevision: 0,
+        command: { type: "ACKNOWLEDGE_ROLE" },
+      }),
+    ).resolves.toMatchObject({ accepted: false, code: "GAME_PAUSED", revision: 0 });
+
+    await rooms.resumeGame(host.sessionToken);
+    await expect(
+      commands.applyGameCommand(host.sessionToken, {
+        commandId: "resumed-command",
+        gameId: started.game.gameId,
+        expectedRevision: 0,
+        command: { type: "ACKNOWLEDGE_ROLE" },
+      }),
+    ).resolves.toMatchObject({ accepted: true, revision: 1 });
+  });
+
   test("deduplicates command IDs and rejects stale revisions", async () => {
     const { commands, rooms, host } = await createFullHumanRoom();
     const started = await rooms.startGame(host.sessionToken);

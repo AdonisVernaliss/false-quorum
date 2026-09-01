@@ -1,9 +1,15 @@
 import type { CommandAck, ErrorCode } from "./errors.js";
-import type { ChatMessageInput, GameCommandEnvelope, PlayerProjectionDto } from "./schemas.js";
+import type {
+  ChatMessageInput,
+  GameCommandEnvelope,
+  PlayerProjectionDto,
+  RoomDto,
+} from "./schemas.js";
 
 export interface SessionProjection {
   readonly playerId: string;
   readonly roomCode: string;
+  readonly room: RoomDto;
   readonly game: PlayerProjectionDto | null;
   readonly messages: readonly ChatMessageDto[];
 }

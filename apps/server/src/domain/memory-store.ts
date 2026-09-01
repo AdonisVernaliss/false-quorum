@@ -100,6 +100,20 @@ export function createMemoryStore(): MemoryStore {
       const game = games.get(gameId);
       return Promise.resolve(game === undefined ? null : clone(game));
     },
+    updateGameLifecycle(gameId, update) {
+      const current = games.get(gameId);
+      if (current === undefined) return Promise.reject(new Error("GAME_NOT_FOUND"));
+      try {
+        const lifecycle = update(clone(current));
+        const updated = { ...current, ...lifecycle };
+        games.set(gameId, clone(updated));
+        return Promise.resolve(clone(updated));
+      } catch (error) {
+        return Promise.reject(
+          error instanceof Error ? error : new Error("Game lifecycle transaction failed"),
+        );
+      }
+    },
     saveChatMessage(message) {
       if (chatMessages.has(message.messageId)) return Promise.resolve(false);
       chatMessages.set(message.messageId, clone(message));
@@ -136,6 +150,8 @@ export function createMemoryStore(): MemoryStore {
 
       games.set(gameId, {
         ...clone(current),
+        lifecycleStatus: mutation.state.status === "ended" ? "completed" : current.lifecycleStatus,
+        pauseRemainingMs: mutation.state.status === "ended" ? null : current.pauseRemainingMs,
         state: clone(mutation.state),
         events: [...current.events, ...clone(mutation.events)],
       });

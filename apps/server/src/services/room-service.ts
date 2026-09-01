@@ -191,10 +191,97 @@ export class RoomService {
       return {
         gameId,
         roomId: room.roomId,
+        lifecycleStatus: "running",
+        pauseRemainingMs: null,
         initialState: state,
         state,
         events: [],
       } satisfies GameRecord;
     });
+  }
+
+  async pauseGame(
+    token: string,
+    pauseTimer: (gameId: string) => number | null = () => null,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    const context = await this.currentHostGame(token);
+    if (context.game.lifecycleStatus !== "running" || context.game.state.status !== "active") {
+      throw new Error("GAME_NOT_RUNNING");
+    }
+    const pauseRemainingMs = pauseTimer(context.game.gameId);
+    const game = await this.store.updateGameLifecycle(context.game.gameId, (current) => {
+      if (current.lifecycleStatus !== "running" || current.state.status !== "active") {
+        throw new Error("GAME_NOT_RUNNING");
+      }
+      return { lifecycleStatus: "paused", pauseRemainingMs };
+    });
+    return { room: context.room, game };
+  }
+
+  async resumeGame(
+    token: string,
+    resumeTimer: (game: GameRecord, remainingMs: number | null) => void = () => undefined,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    const context = await this.currentHostGame(token);
+    if (context.game.lifecycleStatus !== "paused") throw new Error("GAME_NOT_PAUSED");
+    const remainingMs = context.game.pauseRemainingMs;
+    const game = await this.store.updateGameLifecycle(context.game.gameId, (current) => {
+      if (current.lifecycleStatus !== "paused") throw new Error("GAME_NOT_PAUSED");
+      return { lifecycleStatus: "running", pauseRemainingMs: null };
+    });
+    resumeTimer(game, remainingMs);
+    return { room: context.room, game };
+  }
+
+  async finishGame(
+    token: string,
+    cancelTimer: (gameId: string) => void = () => undefined,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    const context = await this.currentHostGame(token);
+    if (context.game.lifecycleStatus !== "running" && context.game.lifecycleStatus !== "paused") {
+      throw new Error("GAME_NOT_RUNNING");
+    }
+    cancelTimer(context.game.gameId);
+    const game = await this.store.updateGameLifecycle(context.game.gameId, (current) => {
+      if (current.lifecycleStatus !== "running" && current.lifecycleStatus !== "paused") {
+        throw new Error("GAME_NOT_RUNNING");
+      }
+      return { lifecycleStatus: "aborted", pauseRemainingMs: null };
+    });
+    return { room: context.room, game };
+  }
+
+  async resetForNewGame(token: string): Promise<RoomRecord> {
+    const context = await this.currentHostGame(token);
+    if (
+      context.game.lifecycleStatus !== "completed" &&
+      context.game.lifecycleStatus !== "aborted"
+    ) {
+      throw new Error("GAME_NOT_FINISHED");
+    }
+    return this.store.mutateRoom(context.room.roomId, (room) => {
+      if (room.gameId !== context.game.gameId) throw new Error("GAME_NOT_FINISHED");
+      return {
+        ...room,
+        status: "lobby",
+        gameId: null,
+        members: room.members.map((member) => ({
+          ...member,
+          ready: member.controller === "bot",
+        })),
+      };
+    });
+  }
+
+  private async currentHostGame(
+    token: string,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    const session = await this.sessions.resumeSession(token);
+    const room = await this.store.getRoomById(session.roomId);
+    if (room === null || room.gameId === null) throw new Error("ROOM_UNAVAILABLE");
+    if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
+    const game = await this.store.getGame(room.gameId);
+    if (game === null || game.roomId !== room.roomId) throw new Error("ROOM_UNAVAILABLE");
+    return { room, game };
   }
 }

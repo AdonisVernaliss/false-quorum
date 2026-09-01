@@ -189,6 +189,37 @@ describe("secure HTTP application", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     await expect(response.json()).resolves.toEqual({ status: "ok" });
   });
+
+  test("does not mutate a game when the room code in a control URL is wrong", async () => {
+    const origin = "https://game.example";
+    const store = createMemoryStore();
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "classic",
+      seatCount: 6,
+    });
+    await rooms.fillEmptySeats(host.sessionToken);
+    await rooms.setReady(host.sessionToken, true);
+    const started = await rooms.startGame(host.sessionToken);
+    const baseUrl = await listen(createApp({ allowedOrigins: [origin], rooms, sessions, store }));
+
+    const response = await fetch(`${baseUrl}/api/rooms/ABC234/pause`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        cookie: `__Host-fq-session=${host.sessionToken}`,
+        origin,
+      },
+      body: JSON.stringify({ protocolVersion: 2 }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(await store.getGame(started.game.gameId)).toMatchObject({
+      lifecycleStatus: "running",
+    });
+  });
 });
 
 describe("TimerScheduler", () => {
@@ -222,9 +253,130 @@ describe("TimerScheduler", () => {
     expect(expiries).toEqual([{ gameId: "game-1", revision: 5 }]);
     expect(scheduler.getDeadline("game-1")).toBeNull();
   });
+
+  test("preserves the remaining phase time across pause and resume", () => {
+    let now = 1_000;
+    const callbacks: (() => void)[] = [];
+    const delays: number[] = [];
+    const scheduler = new TimerScheduler({
+      now: () => now,
+      setTimer(callback, delay) {
+        callbacks.push(callback);
+        delays.push(delay);
+        return callbacks.length;
+      },
+      clearTimer() {},
+      onExpire() {
+        return Promise.resolve();
+      },
+    });
+
+    scheduler.schedule("game-1", "night", 4);
+    now = 11_000;
+    expect(scheduler.pause("game-1")).toBe(35_000);
+    expect(scheduler.getDeadline("game-1")).toBeNull();
+    expect(scheduler.resume("game-1", "night", 4, 35_000)).toBe("1970-01-01T00:00:46.000Z");
+    expect(delays).toEqual([45_000, 35_000]);
+  });
 });
 
 describe("authenticated Socket.IO", () => {
+  test("synchronizes pause, resume, early finish, and a new game across the room", async () => {
+    const origin = "https://game.example";
+    const store = createMemoryStore();
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const commands = new GameCommandService(store, new GameQueue());
+    const host = await rooms.createRoom({
+      displayName: "Host",
+      mode: "classic",
+      seatCount: 6,
+    });
+    const guest = await rooms.joinRoom({ roomCode: host.room.code, displayName: "Guest" });
+    await rooms.fillEmptySeats(host.sessionToken);
+    await rooms.setReady(host.sessionToken, true);
+    await rooms.setReady(guest.sessionToken, true);
+    const started = await rooms.startGame(host.sessionToken);
+
+    const app = createApp({
+      allowedOrigins: [origin],
+      rooms,
+      sessions,
+      store,
+      pauseGameTimer: (gameId) => runtime.pauseGame(gameId),
+      resumeGameTimer: (game, remainingMs) => runtime.resumeGame(game, remainingMs),
+      cancelGameTimer: (gameId) => runtime.cancelGame(gameId),
+      onGameChanged: (gameId) => runtime.broadcastGame(gameId),
+      onRoomChanged: (roomId) => runtime.broadcastRoom(roomId),
+    });
+    const server = createServer(app);
+    const runtime = createSocketServer(server, {
+      allowedOrigins: [origin],
+      store,
+      sessions,
+      commands,
+    });
+    openRuntimes.push(runtime);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    openServers.push(server);
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing test address");
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+    await runtime.activateGame(started.game.gameId);
+
+    const [hostClient, guestClient] = await Promise.all([
+      connectClient(baseUrl, host.sessionToken, { origin }),
+      connectClient(baseUrl, guest.sessionToken, { origin }),
+    ]);
+    expect(hostClient.projection.game).toMatchObject({ controlStatus: "running" });
+
+    const control = async (action: string) =>
+      fetch(`${baseUrl}/api/rooms/${host.room.code}/${action}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: `__Host-fq-session=${host.sessionToken}`,
+          origin,
+        },
+        body: JSON.stringify({ protocolVersion: 2 }),
+      });
+
+    const pausedProjection = new Promise<SessionProjection["game"]>((resolve) => {
+      guestClient.client.once("game:projection", resolve);
+    });
+    expect((await control("pause")).status).toBe(200);
+    await expect(pausedProjection).resolves.toMatchObject({
+      controlStatus: "paused",
+      phaseEndsAt: null,
+      allowedCommands: [],
+    });
+
+    const resumedProjection = new Promise<SessionProjection["game"]>((resolve) => {
+      guestClient.client.once("game:projection", resolve);
+    });
+    expect((await control("resume")).status).toBe(200);
+    await expect(resumedProjection).resolves.toMatchObject({ controlStatus: "running" });
+
+    const finishedProjection = new Promise<SessionProjection["game"]>((resolve) => {
+      guestClient.client.once("game:projection", resolve);
+    });
+    expect((await control("finish")).status).toBe(200);
+    await expect(finishedProjection).resolves.toMatchObject({
+      controlStatus: "aborted",
+      allowedCommands: [],
+    });
+
+    const resetProjection = new Promise<SessionProjection>((resolve) => {
+      guestClient.client.once("session:projection", resolve);
+    });
+    expect((await control("new-game")).status).toBe(200);
+    await expect(resetProjection).resolves.toMatchObject({
+      room: { code: host.room.code, status: "lobby", gameId: null },
+      game: null,
+      messages: [],
+    });
+  });
+
   test("connects two independent HTTP development sessions to the same lobby", async () => {
     const origin = "http://127.0.0.1:3000";
     const store = createMemoryStore();

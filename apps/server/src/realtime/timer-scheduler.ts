@@ -39,10 +39,40 @@ export class TimerScheduler {
   }
 
   schedule(gameId: string, phase: MafiaPhaseId, revision: number): string | null {
-    this.cancel(gameId);
-    if (phase === "ended") return null;
+    return this.scheduleFor(
+      gameId,
+      phase,
+      revision,
+      phase === "ended" ? null : PHASE_DURATION_MS[phase],
+    );
+  }
 
-    const delay = PHASE_DURATION_MS[phase];
+  pause(gameId: string): number | null {
+    const current = this.timers.get(gameId);
+    if (current === undefined) return null;
+    const remainingMs = Math.max(0, new Date(current.deadline).getTime() - this.now());
+    this.cancel(gameId);
+    return remainingMs;
+  }
+
+  resume(
+    gameId: string,
+    phase: MafiaPhaseId,
+    revision: number,
+    remainingMs: number | null,
+  ): string | null {
+    const delay = phase === "ended" ? null : (remainingMs ?? PHASE_DURATION_MS[phase]);
+    return this.scheduleFor(gameId, phase, revision, delay);
+  }
+
+  private scheduleFor(
+    gameId: string,
+    phase: MafiaPhaseId,
+    revision: number,
+    delay: number | null,
+  ): string | null {
+    this.cancel(gameId);
+    if (phase === "ended" || delay === null) return null;
     const deadline = new Date(this.now() + delay).toISOString();
     const generation = Symbol(gameId);
     const handle = this.setTimer(() => {

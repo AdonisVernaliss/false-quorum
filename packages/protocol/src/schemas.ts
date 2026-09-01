@@ -194,6 +194,7 @@ export const playerProjectionSchema = z
   .object({
     protocolVersion: protocolVersionSchema,
     gameId: identifierSchema,
+    controlStatus: z.enum(["running", "paused", "completed", "aborted"]),
     revision: z.number().int().nonnegative(),
     mode: modeSchema,
     status: z.enum(["active", "ended"]),

@@ -56,6 +56,18 @@ export class GameCommandService {
     return this.queue.run(input.gameId, async () =>
       this.store.processGameCommand(input.gameId, input.commandId, (game) => {
         if (roomId !== null && game.roomId !== roomId) throw new Error("GAME_NOT_FOUND");
+        if (game.lifecycleStatus !== "running") {
+          return {
+            result: {
+              accepted: false,
+              code: game.lifecycleStatus === "paused" ? "GAME_PAUSED" : "GAME_FINISHED",
+              revision: game.state.revision,
+              events: [],
+            },
+            state: game.state,
+            events: [],
+          };
+        }
         if (game.state.revision !== input.expectedRevision) {
           return {
             result: {

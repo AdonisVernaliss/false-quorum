@@ -39,6 +39,8 @@ export interface ChatMessageRecord {
 export interface GameRecord {
   readonly gameId: string;
   readonly roomId: string;
+  readonly lifecycleStatus: "running" | "paused" | "completed" | "aborted";
+  readonly pauseRemainingMs: number | null;
   readonly initialState: MafiaGameState;
   readonly state: MafiaGameState;
   readonly events: readonly SequencedEvent<MafiaEvent>[];
@@ -72,6 +74,10 @@ export interface FalseQuorumStore {
   getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null>;
   createGame(game: GameRecord): Promise<void>;
   getGame(gameId: string): Promise<GameRecord | null>;
+  updateGameLifecycle(
+    gameId: string,
+    update: (game: GameRecord) => Pick<GameRecord, "lifecycleStatus" | "pauseRemainingMs">,
+  ): Promise<GameRecord>;
   saveChatMessage(message: ChatMessageRecord): Promise<boolean>;
   listChatMessages(gameId: string): Promise<readonly ChatMessageRecord[]>;
   processGameCommand(

@@ -44,23 +44,53 @@ export function exactOrigin(allowedOrigins: readonly string[]): RequestHandler {
   };
 }
 
+export class FixedWindowRateLimiter {
+  private readonly attempts = new Map<string, { count: number; resetAt: number }>();
+
+  constructor(
+    private readonly options: {
+      readonly maxAttempts: number;
+      readonly windowMs: number;
+      readonly maxClients: number;
+    },
+  ) {}
+
+  allow(key: string, timestamp: number): boolean {
+    const current = this.attempts.get(key);
+    if (current !== undefined && current.resetAt > timestamp) {
+      const next = { ...current, count: current.count + 1 };
+      this.attempts.set(key, next);
+      return next.count <= this.options.maxAttempts;
+    }
+    if (current !== undefined) this.attempts.delete(key);
+
+    if (this.attempts.size >= this.options.maxClients) {
+      for (const [client, entry] of this.attempts) {
+        if (entry.resetAt <= timestamp) this.attempts.delete(client);
+      }
+      if (this.attempts.size >= this.options.maxClients) return false;
+    }
+
+    this.attempts.set(key, { count: 1, resetAt: timestamp + this.options.windowMs });
+    return true;
+  }
+}
+
 export function rateLimit(options: {
   readonly maxAttempts: number;
   readonly windowMs: number;
+  readonly maxClients?: number;
   readonly now?: () => number;
 }): RequestHandler {
-  const attempts = new Map<string, { count: number; resetAt: number }>();
+  const limiter = new FixedWindowRateLimiter({
+    maxAttempts: options.maxAttempts,
+    windowMs: options.windowMs,
+    maxClients: options.maxClients ?? 10_000,
+  });
   const now = options.now ?? Date.now;
   return (request, response, next) => {
     const key = request.ip ?? "unknown";
-    const timestamp = now();
-    const current = attempts.get(key);
-    const entry =
-      current === undefined || current.resetAt <= timestamp
-        ? { count: 1, resetAt: timestamp + options.windowMs }
-        : { ...current, count: current.count + 1 };
-    attempts.set(key, entry);
-    if (entry.count > options.maxAttempts) {
+    if (!limiter.allow(key, now())) {
       response.status(429).json({ code: "RATE_LIMITED" });
       return;
     }
@@ -112,6 +142,9 @@ export function httpErrorHandler(
   const knownStatus: Readonly<Record<string, number>> = {
     HOST_REQUIRED: 403,
     PLAYERS_NOT_READY: 409,
+    GAME_NOT_RUNNING: 409,
+    GAME_NOT_PAUSED: 409,
+    GAME_NOT_FINISHED: 409,
     ROOM_UNAVAILABLE: 404,
     UNAUTHORIZED: 401,
   };

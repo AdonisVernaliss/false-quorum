@@ -34,6 +34,8 @@ interface MemberRow extends QueryResultRow {
 interface GameRow extends QueryResultRow {
   readonly game_id: string;
   readonly room_id: string;
+  readonly lifecycle_status: GameRecord["lifecycleStatus"];
+  readonly pause_remaining_ms: number | null;
   readonly initial_snapshot: unknown;
   readonly current_snapshot: unknown;
 }
@@ -247,8 +249,8 @@ export class PostgresStore implements FalseQuorumStore {
       await client.query(
         `INSERT INTO games
           (game_id, room_id, ruleset_id, ruleset_version, status, current_revision,
-           initial_snapshot, current_snapshot)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+           lifecycle_status, pause_remaining_ms, initial_snapshot, current_snapshot)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
         [
           game.gameId,
           game.roomId,
@@ -256,6 +258,8 @@ export class PostgresStore implements FalseQuorumStore {
           game.state.rulesetVersion,
           game.state.status,
           game.state.revision,
+          game.lifecycleStatus,
+          game.pauseRemainingMs,
           game.initialState,
           game.state,
         ],
@@ -311,8 +315,8 @@ export class PostgresStore implements FalseQuorumStore {
     await this.pool.query(
       `INSERT INTO games
         (game_id, room_id, ruleset_id, ruleset_version, status, current_revision,
-         initial_snapshot, current_snapshot)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+         lifecycle_status, pause_remaining_ms, initial_snapshot, current_snapshot)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         game.gameId,
         game.roomId,
@@ -320,6 +324,8 @@ export class PostgresStore implements FalseQuorumStore {
         game.state.rulesetVersion,
         game.state.status,
         game.state.revision,
+        game.lifecycleStatus,
+        game.pauseRemainingMs,
         game.initialState,
         game.state,
       ],
@@ -328,7 +334,8 @@ export class PostgresStore implements FalseQuorumStore {
 
   async getGame(gameId: string): Promise<GameRecord | null> {
     const gameResult = await this.pool.query<GameRow>(
-      `SELECT game_id, room_id, initial_snapshot, current_snapshot
+      `SELECT game_id, room_id, lifecycle_status, pause_remaining_ms,
+              initial_snapshot, current_snapshot
        FROM games WHERE game_id = $1`,
       [gameId],
     );
@@ -340,10 +347,56 @@ export class PostgresStore implements FalseQuorumStore {
     return {
       gameId: row.game_id,
       roomId: row.room_id,
+      lifecycleStatus: row.lifecycle_status,
+      pauseRemainingMs: row.pause_remaining_ms,
       initialState: restoreMafiaState(row.initial_snapshot),
       state: restoreMafiaState(row.current_snapshot),
       events: restoreMafiaEvents(eventResult.rows.map((eventRow) => eventRow.event)),
     };
+  }
+
+  async updateGameLifecycle(
+    gameId: string,
+    update: (game: GameRecord) => Pick<GameRecord, "lifecycleStatus" | "pauseRemainingMs">,
+  ): Promise<GameRecord> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const gameResult = await client.query<GameRow>(
+        `SELECT game_id, room_id, lifecycle_status, pause_remaining_ms,
+                initial_snapshot, current_snapshot
+         FROM games WHERE game_id = $1 FOR UPDATE`,
+        [gameId],
+      );
+      const row = gameResult.rows[0];
+      if (row === undefined) throw new Error("GAME_NOT_FOUND");
+      const eventResult = await client.query<
+        QueryResultRow & { readonly event: GameRecord["events"][number] }
+      >("SELECT event FROM game_events WHERE game_id = $1 ORDER BY sequence", [gameId]);
+      const current: GameRecord = {
+        gameId: row.game_id,
+        roomId: row.room_id,
+        lifecycleStatus: row.lifecycle_status,
+        pauseRemainingMs: row.pause_remaining_ms,
+        initialState: restoreMafiaState(row.initial_snapshot),
+        state: restoreMafiaState(row.current_snapshot),
+        events: restoreMafiaEvents(eventResult.rows.map((eventRow) => eventRow.event)),
+      };
+      const lifecycle = update(current);
+      await client.query(
+        `UPDATE games
+         SET lifecycle_status = $2, pause_remaining_ms = $3, updated_at = now()
+         WHERE game_id = $1`,
+        [gameId, lifecycle.lifecycleStatus, lifecycle.pauseRemainingMs],
+      );
+      await client.query("COMMIT");
+      return { ...current, ...lifecycle };
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async saveChatMessage(message: ChatMessageRecord): Promise<boolean> {
@@ -390,7 +443,8 @@ export class PostgresStore implements FalseQuorumStore {
     try {
       await client.query("BEGIN");
       const gameResult = await client.query<GameRow>(
-        `SELECT game_id, room_id, initial_snapshot, current_snapshot
+        `SELECT game_id, room_id, lifecycle_status, pause_remaining_ms,
+                initial_snapshot, current_snapshot
          FROM games WHERE game_id = $1 FOR UPDATE`,
         [gameId],
       );
@@ -414,6 +468,8 @@ export class PostgresStore implements FalseQuorumStore {
       const current: GameRecord = {
         gameId: gameRow.game_id,
         roomId: gameRow.room_id,
+        lifecycleStatus: gameRow.lifecycle_status,
+        pauseRemainingMs: gameRow.pause_remaining_ms,
         initialState: restoreMafiaState(gameRow.initial_snapshot),
         state: restoreMafiaState(gameRow.current_snapshot),
         events: restoreMafiaEvents(eventResult.rows.map((row) => row.event)),
@@ -429,7 +485,8 @@ export class PostgresStore implements FalseQuorumStore {
       await client.query(
         `UPDATE games
          SET ruleset_id = $2, ruleset_version = $3, status = $4,
-             current_revision = $5, current_snapshot = $6, updated_at = now()
+             current_revision = $5, current_snapshot = $6,
+             lifecycle_status = $7, pause_remaining_ms = $8, updated_at = now()
          WHERE game_id = $1`,
         [
           gameId,
@@ -438,6 +495,8 @@ export class PostgresStore implements FalseQuorumStore {
           mutation.state.status,
           mutation.state.revision,
           mutation.state,
+          mutation.state.status === "ended" ? "completed" : gameRow.lifecycle_status,
+          mutation.state.status === "ended" ? null : gameRow.pause_remaining_ms,
         ],
       );
       await client.query(

@@ -10,6 +10,7 @@ import { RoomService } from "../services/room-service.js";
 import { SessionService } from "../services/session-service.js";
 import { applyMigrations } from "./migrate.js";
 import { PostgresStore } from "./postgres-store.js";
+import { cleanupExpiredData } from "./retention.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 const describeDatabase = databaseUrl === undefined ? describe.skip : describe;
@@ -64,11 +65,27 @@ describeDatabase("PostgresStore", () => {
     const game: GameRecord = {
       gameId,
       roomId,
+      lifecycleStatus: "running",
+      pauseRemainingMs: null,
       initialState: state,
       state,
       events: [],
     };
     await store.createGame(game);
+    await expect(
+      store.updateGameLifecycle(gameId, () => ({
+        lifecycleStatus: "paused",
+        pauseRemainingMs: 12_500,
+      })),
+    ).resolves.toMatchObject({ lifecycleStatus: "paused", pauseRemainingMs: 12_500 });
+    expect(await store.getGame(gameId)).toMatchObject({
+      lifecycleStatus: "paused",
+      pauseRemainingMs: 12_500,
+    });
+    await store.updateGameLifecycle(gameId, () => ({
+      lifecycleStatus: "running",
+      pauseRemainingMs: null,
+    }));
     const message = {
       messageId: randomUUID(),
       gameId,
@@ -119,6 +136,8 @@ describeDatabase("PostgresStore", () => {
     await store.createGame({
       gameId,
       roomId: room.roomId,
+      lifecycleStatus: "running",
+      pauseRemainingMs: null,
       initialState: state,
       state,
       events: [],
@@ -275,5 +294,75 @@ describeDatabase("PostgresStore", () => {
 
     expect(persisted?.members).toHaveLength(6);
     expect(persisted?.members.every((member) => member.ready)).toBe(true);
+  });
+
+  test("prunes stale unstarted rooms and caps completed history without touching recent rooms", async () => {
+    const makeRoom = (code: string): RoomRecord => {
+      const playerIds = Array.from({ length: 6 }, () => randomUUID());
+      return {
+        roomId: randomUUID(),
+        code,
+        hostPlayerId: playerIds[0] ?? "",
+        mode: "classic",
+        seatCount: 6,
+        status: "lobby",
+        passwordHash: null,
+        members: playerIds.map((playerId, seat) => ({
+          playerId,
+          displayName: `Retention ${seat + 1}`,
+          seat,
+          ready: false,
+          controller: "human",
+        })),
+        gameId: null,
+      };
+    };
+    const stale = makeRoom("RTN242");
+    const recent = makeRoom("RTN243");
+    const history = makeRoom("RTN244");
+    await store.createRoom(stale);
+    await store.createRoom(recent);
+    await store.createRoom(history);
+    const now = new Date();
+    await pool.query("UPDATE rooms SET updated_at = $2 WHERE room_id = $1", [
+      stale.roomId,
+      new Date(now.getTime() - 48 * 60 * 60 * 1_000),
+    ]);
+
+    for (const seed of ["history-1", "history-2", "history-3"]) {
+      const gameId = randomUUID();
+      const state = createClassicMafiaGame({
+        gameId,
+        playerIds: history.members.map((member) => member.playerId),
+        seed,
+      });
+      await store.createGame({
+        gameId,
+        roomId: history.roomId,
+        lifecycleStatus: "aborted",
+        pauseRemainingMs: null,
+        initialState: state,
+        state,
+        events: [],
+      });
+    }
+
+    const result = await cleanupExpiredData(pool, {
+      now,
+      lobbyRetentionHours: 24,
+      gameRetentionDays: 30,
+      maxGamesPerRoom: 2,
+      batchSize: 100,
+    });
+
+    expect(result.deletedRooms).toBe(1);
+    expect(result.deletedGames).toBe(1);
+    expect(await store.getRoomById(stale.roomId)).toBeNull();
+    expect(await store.getRoomById(recent.roomId)).not.toBeNull();
+    const historyCount = await pool.query<{ readonly count: string }>(
+      "SELECT count(*)::text AS count FROM games WHERE room_id = $1",
+      [history.roomId],
+    );
+    expect(historyCount.rows[0]?.count).toBe("2");
   });
 });

@@ -22,9 +22,9 @@ import {
 import { Server, type Socket } from "socket.io";
 
 import type { FalseQuorumStore, GameRecord, RoomRecord } from "../domain/store.js";
+import { FixedWindowRateLimiter, SECURE_SESSION_COOKIE } from "../http/security.js";
 import type { GameCommandService } from "../services/game-command-service.js";
 import type { SessionService } from "../services/session-service.js";
-import { SECURE_SESSION_COOKIE } from "../http/security.js";
 import { TimerScheduler, type TimerSchedulerDependencies } from "./timer-scheduler.js";
 
 interface SocketData {
@@ -48,6 +48,10 @@ export interface FalseQuorumSocketRuntime {
   readonly timers: TimerScheduler;
   activateGame(gameId: string): Promise<void>;
   broadcastGame(gameId: string): Promise<void>;
+  broadcastRoom(roomId: string): Promise<void>;
+  pauseGame(gameId: string): number | null;
+  resumeGame(game: GameRecord, remainingMs: number | null): void;
+  cancelGame(gameId: string): void;
   close(): Promise<void>;
 }
 
@@ -79,6 +83,19 @@ function publicPlayer(room: RoomRecord, player: PlayerProjection["players"][numb
   };
 }
 
+function publicRoom(room: RoomRecord) {
+  return {
+    roomId: room.roomId,
+    code: room.code,
+    hostPlayerId: room.hostPlayerId,
+    mode: room.mode,
+    seatCount: room.seatCount,
+    status: room.status,
+    gameId: room.gameId,
+    members: room.members.map((member) => ({ ...member })),
+  };
+}
+
 export function createSocketServer(
   httpServer: HttpServer,
   dependencies: SocketServerDependencies,
@@ -88,6 +105,16 @@ export function createSocketServer(
   const activeControllers = new Map<string, string>();
   const botControllers = new Map<string, BotController<MafiaCommand, PlayerProjection>>();
   const scheduledPhases = new Map<string, string>();
+  const commandRateLimit = new FixedWindowRateLimiter({
+    maxAttempts: 60,
+    windowMs: 60_000,
+    maxClients: 50_000,
+  });
+  const chatRateLimit = new FixedWindowRateLimiter({
+    maxAttempts: 30,
+    windowMs: 60_000,
+    maxClients: 50_000,
+  });
 
   const io = new Server<ClientToServerEvents, ServerToClientEvents, object, SocketData>(
     httpServer,
@@ -128,17 +155,20 @@ export function createSocketServer(
     const dto = {
       protocolVersion: PROTOCOL_VERSION,
       ...projection,
-      phaseEndsAt: timers.getDeadline(game.gameId),
-      phaseDurationSeconds: timers.getDurationSeconds(game.gameId),
+      controlStatus: game.lifecycleStatus,
+      phaseEndsAt: game.lifecycleStatus === "running" ? timers.getDeadline(game.gameId) : null,
+      phaseDurationSeconds:
+        game.lifecycleStatus === "running" ? timers.getDurationSeconds(game.gameId) : null,
       self: players.find((player) => player.playerId === playerId),
       players,
-      allowedCommands: engine.getAllowedCommands(game.state, playerId),
+      allowedCommands:
+        game.lifecycleStatus === "running" ? engine.getAllowedCommands(game.state, playerId) : [],
     };
     return playerProjectionSchema.parse(dto);
   }
 
-  async function emitSession(socket: GameSocket): Promise<void> {
-    const room = await dependencies.store.getRoomById(socket.data.roomId);
+  async function sessionProjectionFor(data: SocketData): Promise<SessionProjection> {
+    const room = await dependencies.store.getRoomById(data.roomId);
     if (room === null) throw new Error("ROOM_NOT_FOUND");
     const game = room.gameId === null ? null : await dependencies.store.getGame(room.gameId);
     if (game !== null) syncTimer(game);
@@ -151,16 +181,24 @@ export function createSocketServer(
               room.members.find((member) => member.playerId === message.playerId)?.displayName ??
               "Unknown player",
           }));
-    const projection: SessionProjection = {
-      playerId: socket.data.playerId,
+    return {
+      playerId: data.playerId,
       roomCode: room.code,
-      game: game === null ? null : projectionFor(game, room, socket.data.playerId),
+      room: publicRoom(room),
+      game: game === null ? null : projectionFor(game, room, data.playerId),
       messages,
     };
-    socket.emit("session:projection", projection);
+  }
+
+  async function emitSession(socket: GameSocket): Promise<void> {
+    socket.emit("session:projection", await sessionProjectionFor(socket.data));
   }
 
   function syncTimer(game: GameRecord): void {
+    if (game.lifecycleStatus !== "running") {
+      timers.cancel(game.gameId);
+      return;
+    }
     const scheduledPhase = scheduledPhases.get(game.gameId);
     if (scheduledPhase === game.state.phase && timers.getDeadline(game.gameId) !== null) {
       timers.updateRevision(game.gameId, game.state.revision);
@@ -172,16 +210,24 @@ export function createSocketServer(
 
   async function broadcastGame(gameId: string): Promise<void> {
     const { game, room } = await loadContext(gameId);
+    syncTimer(game);
     const sockets = await io.in(roomChannel(room.roomId)).fetchSockets();
     for (const socket of sockets) {
       socket.emit("game:projection", projectionFor(game, room, socket.data.playerId));
     }
   }
 
+  async function broadcastRoom(roomId: string): Promise<void> {
+    const sockets = await io.in(roomChannel(roomId)).fetchSockets();
+    for (const socket of sockets) {
+      socket.emit("session:projection", await sessionProjectionFor(socket.data));
+    }
+  }
+
   async function runBotTurns(gameId: string): Promise<void> {
     for (let turn = 0; turn < 64; turn += 1) {
       const { game, room } = await loadContext(gameId);
-      if (game.state.status === "ended") return;
+      if (game.state.status === "ended" || game.lifecycleStatus !== "running") return;
       const bot = room.members.find(
         (member) =>
           member.controller === "bot" &&
@@ -253,6 +299,15 @@ export function createSocketServer(
 
     socket.on("game:command", (rawEnvelope, acknowledge) => {
       void (async () => {
+        if (!commandRateLimit.allow(socket.data.playerId, Date.now())) {
+          acknowledge({
+            accepted: false,
+            commandId: null,
+            code: "RATE_LIMITED",
+            revision: null,
+          });
+          return;
+        }
         const parsed = gameCommandEnvelopeSchema.safeParse(rawEnvelope);
         if (!parsed.success) {
           acknowledge({
@@ -302,6 +357,15 @@ export function createSocketServer(
 
     socket.on("chat:send", (rawMessage, acknowledge) => {
       void (async () => {
+        if (!chatRateLimit.allow(socket.data.playerId, Date.now())) {
+          acknowledge({
+            accepted: false,
+            commandId: null,
+            code: "RATE_LIMITED",
+            revision: null,
+          });
+          return;
+        }
         const parsed = chatMessageSchema.safeParse(rawMessage);
         if (!parsed.success) {
           acknowledge({
@@ -322,6 +386,7 @@ export function createSocketServer(
           );
           if (
             game.roomId !== socket.data.roomId ||
+            game.lifecycleStatus !== "running" ||
             game.state.phase !== "discussion" ||
             member === undefined ||
             player === undefined ||
@@ -383,6 +448,21 @@ export function createSocketServer(
       await afterStateChange(gameId);
     },
     broadcastGame,
+    broadcastRoom,
+    pauseGame(gameId) {
+      return timers.pause(gameId);
+    },
+    resumeGame(game, remainingMs) {
+      scheduledPhases.set(game.gameId, game.state.phase);
+      timers.resume(game.gameId, game.state.phase, game.state.revision, remainingMs);
+    },
+    cancelGame(gameId) {
+      timers.cancel(gameId);
+      scheduledPhases.delete(gameId);
+      for (const key of botControllers.keys()) {
+        if (key.startsWith(`${gameId}:`)) botControllers.delete(key);
+      }
+    },
     close() {
       timers.cancelAll();
       return new Promise((resolve) => {

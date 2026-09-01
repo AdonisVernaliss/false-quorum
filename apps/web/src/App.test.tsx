@@ -35,7 +35,11 @@ const room: RoomDto = {
   })),
 };
 
-function projection(overrides: Partial<PlayerProjectionDto> = {}): PlayerProjectionDto {
+type LifecycleProjection = PlayerProjectionDto & {
+  readonly controlStatus: "running" | "paused" | "completed" | "aborted";
+};
+
+function projection(overrides: Partial<LifecycleProjection> = {}): LifecycleProjection {
   const players = room.members.map((member) => ({
     playerId: member.playerId,
     displayName: member.displayName,
@@ -46,9 +50,10 @@ function projection(overrides: Partial<PlayerProjectionDto> = {}): PlayerProject
   }));
   const self = players[0];
   if (self === undefined) throw new Error("Missing projection player");
-  return {
+  const value: LifecycleProjection = {
     protocolVersion: 2,
     gameId,
+    controlStatus: "running",
     revision: 7,
     mode: "classic",
     status: "active",
@@ -67,6 +72,7 @@ function projection(overrides: Partial<PlayerProjectionDto> = {}): PlayerProject
     result: null,
     ...overrides,
   };
+  return value;
 }
 
 describe("False Quorum App", () => {

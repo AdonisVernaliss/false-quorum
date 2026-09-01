@@ -8,7 +8,7 @@ import {
 import express, { type Express, type Request } from "express";
 import { resolve } from "node:path";
 
-import type { FalseQuorumStore, RoomRecord } from "../domain/store.js";
+import type { FalseQuorumStore, GameRecord, RoomRecord } from "../domain/store.js";
 import type { RoomService } from "../services/room-service.js";
 import type { SessionService } from "../services/session-service.js";
 import {
@@ -28,6 +28,11 @@ export interface CreateAppDependencies {
   readonly sessions: SessionService;
   readonly store: FalseQuorumStore;
   readonly onGameStarted?: (gameId: string) => Promise<void>;
+  readonly pauseGameTimer?: (gameId: string) => number | null;
+  readonly resumeGameTimer?: (game: GameRecord, remainingMs: number | null) => void;
+  readonly cancelGameTimer?: (gameId: string) => void;
+  readonly onGameChanged?: (gameId: string) => Promise<void>;
+  readonly onRoomChanged?: (roomId: string) => Promise<void>;
   readonly readiness?: () => Promise<boolean>;
   readonly webDirectory?: string;
   readonly sessionCookie?: SessionCookieOptions;
@@ -52,6 +57,18 @@ function requireToken(request: Request, cookieName: string): string {
   return token;
 }
 
+async function requireRoomToken(
+  request: Request,
+  cookieName: string,
+  dependencies: Pick<CreateAppDependencies, "sessions" | "store">,
+): Promise<string> {
+  const token = requireToken(request, cookieName);
+  const session = await dependencies.sessions.resumeSession(token);
+  const room = await dependencies.store.getRoomById(session.roomId);
+  if (room === null || room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
+  return token;
+}
+
 export function createApp(dependencies: CreateAppDependencies): Express {
   const app = express();
   const sessionCookie = dependencies.sessionCookie ?? SECURE_SESSION_COOKIE;
@@ -60,6 +77,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
   app.use(exactOrigin(dependencies.allowedOrigins));
   app.use(express.json({ limit: "16kb", strict: true }));
   const roomAttemptLimit = rateLimit({ maxAttempts: 20, windowMs: 60_000 });
+  const controlAttemptLimit = rateLimit({ maxAttempts: 120, windowMs: 60_000 });
 
   app.get("/health", (_request, response) => {
     response.json({ status: "ok" });
@@ -96,35 +114,62 @@ export function createApp(dependencies: CreateAppDependencies): Express {
     response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(access.room) });
   });
 
-  app.post("/api/rooms/:code/ready", async (request, response) => {
+  app.post("/api/rooms/:code/ready", controlAttemptLimit, async (request, response) => {
     const input = roomReadySchema.parse(request.body);
-    const token = requireToken(request, sessionCookie.name);
-    const session = await dependencies.sessions.resumeSession(token);
-    const room = await dependencies.store.getRoomById(session.roomId);
-    if (room === null || room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
     const updated = await dependencies.rooms.setReady(token, input.ready);
     response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(updated) });
   });
 
-  app.post("/api/rooms/:code/fill", async (request, response) => {
+  app.post("/api/rooms/:code/fill", controlAttemptLimit, async (request, response) => {
     roomStartSchema.parse(request.body);
-    const token = requireToken(request, sessionCookie.name);
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
     const updated = await dependencies.rooms.fillEmptySeats(token);
-    if (updated.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
     response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(updated) });
   });
 
-  app.post("/api/rooms/:code/start", async (request, response) => {
+  app.post("/api/rooms/:code/start", controlAttemptLimit, async (request, response) => {
     roomStartSchema.parse(request.body);
-    const token = requireToken(request, sessionCookie.name);
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
     const started = await dependencies.rooms.startGame(token);
-    if (started.room.code !== request.params.code) throw new Error("ROOM_UNAVAILABLE");
     await dependencies.onGameStarted?.(started.game.gameId);
     response.json({
       protocolVersion: PROTOCOL_VERSION,
       room: publicRoom(started.room),
       gameId: started.game.gameId,
     });
+  });
+
+  app.post("/api/rooms/:code/pause", controlAttemptLimit, async (request, response) => {
+    roomStartSchema.parse(request.body);
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
+    const paused = await dependencies.rooms.pauseGame(token, dependencies.pauseGameTimer);
+    await dependencies.onGameChanged?.(paused.game.gameId);
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(paused.room) });
+  });
+
+  app.post("/api/rooms/:code/resume", controlAttemptLimit, async (request, response) => {
+    roomStartSchema.parse(request.body);
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
+    const resumed = await dependencies.rooms.resumeGame(token, dependencies.resumeGameTimer);
+    await dependencies.onGameChanged?.(resumed.game.gameId);
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(resumed.room) });
+  });
+
+  app.post("/api/rooms/:code/finish", controlAttemptLimit, async (request, response) => {
+    roomStartSchema.parse(request.body);
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
+    const finished = await dependencies.rooms.finishGame(token, dependencies.cancelGameTimer);
+    await dependencies.onGameChanged?.(finished.game.gameId);
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(finished.room) });
+  });
+
+  app.post("/api/rooms/:code/new-game", controlAttemptLimit, async (request, response) => {
+    roomStartSchema.parse(request.body);
+    const token = await requireRoomToken(request, sessionCookie.name, dependencies);
+    const reset = await dependencies.rooms.resetForNewGame(token);
+    await dependencies.onRoomChanged?.(reset.roomId);
+    response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(reset) });
   });
 
   app.get("/api/session", async (request, response) => {

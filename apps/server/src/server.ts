@@ -12,6 +12,7 @@ import {
 } from "./http/security.js";
 import { applyMigrations } from "./persistence/migrate.js";
 import { PostgresStore } from "./persistence/postgres-store.js";
+import { cleanupExpiredData } from "./persistence/retention.js";
 import {
   createSocketServer,
   type FalseQuorumSocketRuntime,
@@ -36,7 +37,12 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     publicProtocol === "https:"
       ? SECURE_SESSION_COOKIE
       : { name: DEVELOPMENT_SESSION_COOKIE_NAME, secure: false };
-  const pool = new Pool({ connectionString: config.databaseUrl });
+  const pool = new Pool({
+    connectionString: config.databaseUrl,
+    max: config.databasePoolMax,
+    idleTimeoutMillis: config.databaseIdleTimeoutMs,
+    connectionTimeoutMillis: config.databaseConnectTimeoutMs,
+  });
   await applyMigrations(pool);
   const store = new PostgresStore(pool);
   const sessions = new SessionService(store);
@@ -62,6 +68,21 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     async onGameStarted(gameId) {
       await runtimeReference.current?.activateGame(gameId);
     },
+    pauseGameTimer(gameId) {
+      return runtimeReference.current?.pauseGame(gameId) ?? null;
+    },
+    resumeGameTimer(game, remainingMs) {
+      runtimeReference.current?.resumeGame(game, remainingMs);
+    },
+    cancelGameTimer(gameId) {
+      runtimeReference.current?.cancelGame(gameId);
+    },
+    async onGameChanged(gameId) {
+      await runtimeReference.current?.broadcastGame(gameId);
+    },
+    async onRoomChanged(roomId) {
+      await runtimeReference.current?.broadcastRoom(roomId);
+    },
   });
   const httpServer = createHttpServer(app);
   const runtime = createSocketServer(httpServer, {
@@ -72,6 +93,27 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     sessionCookieName: sessionCookie.name,
   });
   runtimeReference.current = runtime;
+  let cleanupRunning = false;
+  const runCleanup = async (): Promise<void> => {
+    if (cleanupRunning) return;
+    cleanupRunning = true;
+    try {
+      await cleanupExpiredData(pool, {
+        lobbyRetentionHours: config.lobbyRetentionHours,
+        gameRetentionDays: config.gameRetentionDays,
+        maxGamesPerRoom: config.maxGamesPerRoom,
+        batchSize: config.cleanupBatchSize,
+      });
+    } finally {
+      cleanupRunning = false;
+    }
+  };
+  const cleanupTimer = setInterval(
+    () => void runCleanup().catch(() => undefined),
+    config.cleanupIntervalMinutes * 60_000,
+  );
+  cleanupTimer.unref();
+  void runCleanup().catch(() => undefined);
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once("error", reject);
@@ -85,6 +127,7 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     httpServer,
     runtime,
     async close() {
+      clearInterval(cleanupTimer);
       await runtime.close();
       await pool.end();
     },
