@@ -212,6 +212,7 @@ export function GameView({
         ) : !isHost ? (
           <p>{t("waitingForHost")}</p>
         ) : null}
+        {finished && isHost ? <p>{t("freshGameHint")}</p> : null}
         {isHost ? (
           <div className="control-actions">
             {status === "running" ? (

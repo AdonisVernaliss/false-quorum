@@ -1,17 +1,21 @@
 import type { RoomDto } from "@false-quorum/protocol";
+import { useState } from "react";
 
 import type { TranslationKey } from "../i18n.js";
 
 interface LobbyProps {
   readonly room: RoomDto;
   readonly playerId: string | null;
+  readonly busy: boolean;
   readonly t: (key: TranslationKey) => string;
   readonly onReady: () => Promise<void>;
   readonly onFill: () => Promise<void>;
   readonly onStart: () => Promise<void>;
+  readonly onReset: () => Promise<void>;
 }
 
-export function Lobby({ room, playerId, t, onReady, onFill, onStart }: LobbyProps) {
+export function Lobby({ room, playerId, busy, t, onReady, onFill, onStart, onReset }: LobbyProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
   const isHost = playerId === room.hostPlayerId;
   const self = room.members.find((member) => member.playerId === playerId);
   const canFill = isHost && room.members.length < room.seatCount;
@@ -83,19 +87,45 @@ export function Lobby({ room, playerId, t, onReady, onFill, onStart }: LobbyProp
           );
         })}
       </ol>
+      {isHost && room.members.length > 1 ? (
+        <section className="lobby-reset panel">
+          <p>{t("freshGameHint")}</p>
+          <div className="control-actions">
+            {confirmReset ? (
+              <>
+                <button
+                  type="button"
+                  className="danger"
+                  disabled={busy}
+                  onClick={() => void onReset().then(() => setConfirmReset(false))}
+                >
+                  {t("releaseSeats")}
+                </button>
+                <button type="button" disabled={busy} onClick={() => setConfirmReset(false)}>
+                  {t("cancel")}
+                </button>
+              </>
+            ) : (
+              <button type="button" disabled={busy} onClick={() => setConfirmReset(true)}>
+                {t("clearTable")}
+              </button>
+            )}
+          </div>
+        </section>
+      ) : null}
       <div className="sticky-actions">
         {self?.ready === false ? (
-          <button className="primary" type="button" onClick={() => void onReady()}>
+          <button className="primary" type="button" disabled={busy} onClick={() => void onReady()}>
             {t("markReady")}
           </button>
         ) : null}
         {canFill ? (
-          <button type="button" onClick={() => void onFill()}>
+          <button type="button" disabled={busy} onClick={() => void onFill()}>
             {t("fillSeats")}
           </button>
         ) : null}
         {canStart ? (
-          <button className="primary" type="button" onClick={() => void onStart()}>
+          <button className="primary" type="button" disabled={busy} onClick={() => void onStart()}>
             {t("startGame")}
           </button>
         ) : null}

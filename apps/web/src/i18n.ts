@@ -41,6 +41,11 @@ const en = {
   endedEarlyTitle: "Game ended early",
   endedEarlyBody: "The host closed this game without revealing its hidden record.",
   newGame: "New game",
+  clearTable: "Clear table",
+  releaseSeats: "Release seats",
+  freshGameHint:
+    "Only the host stays at the table. Other players will need to join again; automated seats are cleared.",
+  seatReleased: "Your seat was released. Join the room again for the next game.",
   waitingForHost: "Waiting for the host to prepare the next game.",
   finalVerdict: "Final verdict",
   sealedDossier: "Sealed dossier",
@@ -175,6 +180,11 @@ const ru: Messages = {
   endedEarlyTitle: "Игра завершена досрочно",
   endedEarlyBody: "Ведущий закрыл игру без раскрытия скрытого протокола.",
   newGame: "Новая игра",
+  clearTable: "Очистить стол",
+  releaseSeats: "Освободить места",
+  freshGameHint:
+    "За столом останется только ведущий. Остальным нужно войти заново; автоматические места будут очищены.",
+  seatReleased: "Ваше место освобождено. Войдите в комнату заново для следующей игры.",
   waitingForHost: "Ожидаем, пока ведущий подготовит следующую игру.",
   finalVerdict: "Окончательный вердикт",
   sealedDossier: "Запечатанное досье",
@@ -308,6 +318,11 @@ const de: Messages = {
   endedEarlyBody:
     "Der Gastgeber hat dieses Spiel ohne Offenlegung des verborgenen Protokolls beendet.",
   newGame: "Neues Spiel",
+  clearTable: "Tisch leeren",
+  releaseSeats: "Plätze freigeben",
+  freshGameHint:
+    "Nur der Gastgeber bleibt. Andere Spieler müssen erneut beitreten; automatische Plätze werden geleert.",
+  seatReleased: "Dein Platz wurde freigegeben. Tritt dem Raum für das nächste Spiel erneut bei.",
   waitingForHost: "Der Gastgeber bereitet das nächste Spiel vor.",
   finalVerdict: "Endgültiges Urteil",
   sealedDossier: "Versiegeltes Dossier",

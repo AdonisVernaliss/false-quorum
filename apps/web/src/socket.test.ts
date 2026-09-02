@@ -33,6 +33,7 @@ const handlers = {
   onProjection() {},
   onSession() {},
   onReplaced() {},
+  onSessionEnded() {},
   onChat() {},
   onConnectionError() {},
 };

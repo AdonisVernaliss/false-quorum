@@ -4,7 +4,7 @@ import type {
   PlayerProjectionDto,
   RoomDto,
 } from "@false-quorum/protocol";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import * as api from "./api.js";
 import { GameView } from "./components/GameView.js";
@@ -60,9 +60,22 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
   const [connected, setConnected] = useState(initialConnected);
   const [replaced, setReplaced] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(networkEnabled);
+  const [notice, setNotice] = useState<TranslationKey | null>(null);
   const [error, setError] = useState<TranslationKey | null>(null);
   const [messages, setMessages] = useState<ChatMessageDto[]>([]);
   const connection = useRef<GameConnection | null>(null);
+  const clearSession = useCallback((message: TranslationKey) => {
+    connection.current?.disconnect();
+    connection.current = null;
+    setRoom(null);
+    setProjection(null);
+    setPlayerId(null);
+    setMessages([]);
+    setReplaced(false);
+    setError(null);
+    setNotice(message);
+  }, []);
   const t = useMemo(
     () =>
       (key: TranslationKey): string =>
@@ -83,12 +96,18 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
 
   useEffect(() => {
     if (!networkEnabled) return;
+    let cancelled = false;
     void api.restoreSession().then((session) => {
+      if (cancelled) return;
       if (session !== null) {
         setRoom(session.room);
         setPlayerId(session.playerId);
       }
+      setRestoring(false);
     });
+    return () => {
+      cancelled = true;
+    };
   }, [networkEnabled]);
 
   useEffect(() => {
@@ -98,6 +117,7 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
       onConnected: setConnected,
       onProjection: setProjection,
       onSession(session) {
+        setError(null);
         setPlayerId(session.playerId);
         setRoom(session.room);
         setMessages([...session.messages]);
@@ -107,32 +127,27 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
         setReplaced(true);
         setConnected(false);
       },
+      onSessionEnded() {
+        clearSession("seatReleased");
+      },
       onChat(message) {
         setMessages((current) => [...current, message]);
       },
       onConnectionError(code) {
-        setError(code === "UNAUTHORIZED" ? "sessionExpired" : "connectionError");
+        if (code === "UNAUTHORIZED") clearSession("sessionExpired");
+        else setError("connectionError");
       },
     });
     return () => {
       connection.current?.disconnect();
       connection.current = null;
     };
-  }, [networkEnabled, room?.roomId]);
-
-  useEffect(() => {
-    if (!networkEnabled || room?.status !== "lobby") return;
-    const handle = window.setInterval(() => {
-      void api.restoreSession().then((session) => {
-        if (session !== null) setRoom(session.room);
-      });
-    }, 2_000);
-    return () => window.clearInterval(handle);
-  }, [networkEnabled, room?.status]);
+  }, [clearSession, networkEnabled, room?.roomId]);
 
   const run = async (task: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await task();
     } catch (caught) {
@@ -219,27 +234,38 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
           {t(error)}
         </div>
       )}
+      {notice === null ? null : (
+        <div className="session-notice" role="status">
+          {t(notice)}
+        </div>
+      )}
 
       {room === null ? (
-        <Landing t={t} busy={busy} onCreate={create} onJoin={join} />
+        <Landing t={t} busy={busy || restoring} onCreate={create} onJoin={join} />
       ) : projection === null ? (
         <Lobby
           room={room}
           playerId={playerId}
+          busy={busy || !connected}
           t={t}
+          onReset={() =>
+            run(async () => {
+              await api.newGame(room.code);
+            })
+          }
           onReady={() =>
             run(async () => {
-              setRoom(await api.setReady(room.code, true));
+              await api.setReady(room.code, true);
             })
           }
           onFill={() =>
             run(async () => {
-              setRoom(await api.fillSeat(room.code));
+              await api.fillSeat(room.code);
             })
           }
           onStart={() =>
             run(async () => {
-              setRoom(await api.startGame(room.code));
+              await api.startGame(room.code);
             })
           }
         />
@@ -255,25 +281,22 @@ export function App({ initialRoom, initialProjection, initialConnected = true }:
           onChat={sendChat}
           onPause={() =>
             run(async () => {
-              setRoom(await api.pauseGame(room.code));
+              await api.pauseGame(room.code);
             })
           }
           onResume={() =>
             run(async () => {
-              setRoom(await api.resumeGame(room.code));
+              await api.resumeGame(room.code);
             })
           }
           onFinish={() =>
             run(async () => {
-              setRoom(await api.finishGame(room.code));
+              await api.finishGame(room.code);
             })
           }
           onNewGame={() =>
             run(async () => {
-              const reset = await api.newGame(room.code);
-              setRoom(reset);
-              setProjection(null);
-              setMessages([]);
+              await api.newGame(room.code);
             })
           }
         />

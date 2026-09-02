@@ -18,6 +18,7 @@ export interface SocketHandlers {
   readonly onProjection: (projection: PlayerProjectionDto) => void;
   readonly onSession: (projection: SessionProjection) => void;
   readonly onReplaced: () => void;
+  readonly onSessionEnded: () => void;
   readonly onChat: (message: ChatMessageDto) => void;
   readonly onConnectionError: (code: string) => void;
 }
@@ -39,6 +40,7 @@ export function connectGameSocket(handlers: SocketHandlers): GameConnection {
   socket.on("session:projection", handlers.onSession);
   socket.on("game:projection", handlers.onProjection);
   socket.on("session:replaced", handlers.onReplaced);
+  socket.on("session:ended", handlers.onSessionEnded);
   socket.on("chat:message", handlers.onChat);
 
   return {
