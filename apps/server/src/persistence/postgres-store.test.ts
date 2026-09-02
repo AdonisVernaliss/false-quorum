@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createEngine } from "@false-quorum/engine";
 import { classicMafiaV1, createClassicMafiaGame } from "@false-quorum/ruleset-mafia";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 
 import type { GameRecord, RoomRecord } from "../domain/store.js";
 import { RoomService } from "../services/room-service.js";
@@ -72,6 +72,21 @@ describeDatabase("PostgresStore", () => {
       events: [],
     };
     await store.createGame(game);
+    const queries = vi.spyOn(pool, "query");
+    try {
+      const snapshot = await store.getGameSnapshot(gameId);
+      expect(snapshot).toMatchObject({
+        gameId,
+        state: { revision: 0 },
+        lifecycleStatus: "running",
+      });
+      expect(snapshot).not.toHaveProperty("events");
+      expect(snapshot).not.toHaveProperty("initialState");
+      expect(queries).toHaveBeenCalledTimes(1);
+      expect(queries.mock.calls[0]?.[0]).not.toMatch(/game_events|initial_snapshot/);
+    } finally {
+      queries.mockRestore();
+    }
     await expect(
       store.updateGameLifecycle(gameId, () => ({
         lifecycleStatus: "paused",
@@ -294,6 +309,85 @@ describeDatabase("PostgresStore", () => {
 
     expect(persisted?.members).toHaveLength(6);
     expect(persisted?.members.every((member) => member.ready)).toBe(true);
+  });
+
+  test("atomically releases old seats and sessions when preparing a fresh lobby", async () => {
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const host = await rooms.createRoom({ displayName: "Host", mode: "classic", seatCount: 6 });
+    const guest = await rooms.joinRoom({ roomCode: host.room.code, displayName: "Guest" });
+    await rooms.fillEmptySeats(host.sessionToken);
+    await rooms.setReady(host.sessionToken, true);
+    await rooms.setReady(guest.sessionToken, true);
+    const started = await rooms.startGame(host.sessionToken);
+    await rooms.finishGame(host.sessionToken);
+    await rooms.resetForNewGame(host.sessionToken);
+
+    expect((await store.getRoomById(host.room.roomId))?.members).toEqual([
+      { ...host.player, ready: false },
+    ]);
+    await expect(sessions.resumeSession(host.sessionToken)).resolves.toMatchObject({
+      playerId: host.player.playerId,
+    });
+    await expect(sessions.resumeSession(guest.sessionToken)).rejects.toThrow("UNAUTHORIZED");
+    await expect(sessions.issueSession(guest.player.playerId, host.room.roomId)).rejects.toThrow(
+      "UNAUTHORIZED",
+    );
+    expect((await store.getGame(started.game.gameId))?.lifecycleStatus).toBe("aborted");
+    const count = await pool.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM guest_sessions WHERE room_id = $1",
+      [host.room.roomId],
+    );
+    expect(count.rows[0]?.count).toBe("1");
+  });
+
+  test("prunes expired rematch history while preserving active, paused, and connected rooms", async () => {
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const makeGame = async () => {
+      const host = await rooms.createRoom({ displayName: "Host", mode: "classic", seatCount: 6 });
+      await rooms.fillEmptySeats(host.sessionToken);
+      await rooms.setReady(host.sessionToken, true);
+      const started = await rooms.startGame(host.sessionToken);
+      return { host, ...started };
+    };
+    const reset = await makeGame();
+    const active = await makeGame();
+    const paused = await makeGame();
+    const connected = await makeGame();
+    await rooms.finishGame(reset.host.sessionToken);
+    await rooms.resetForNewGame(reset.host.sessionToken);
+    await rooms.pauseGame(paused.host.sessionToken);
+    await rooms.finishGame(connected.host.sessionToken);
+    const now = new Date();
+    await pool.query("UPDATE rooms SET updated_at = $2 WHERE room_id = ANY($1::uuid[])", [
+      [reset.room.roomId, active.room.roomId, paused.room.roomId, connected.room.roomId],
+      new Date(now.getTime() - 31 * 24 * 60 * 60 * 1_000),
+    ]);
+    await pool.query(
+      "UPDATE games SET updated_at = $2, created_at = $2 WHERE game_id = ANY($1::uuid[])",
+      [
+        [reset.game.gameId, active.game.gameId, paused.game.gameId, connected.game.gameId],
+        new Date(now.getTime() - 31 * 24 * 60 * 60 * 1_000),
+      ],
+    );
+    await store.touchRooms([connected.room.roomId], now);
+    const result = await cleanupExpiredData(pool, {
+      now,
+      lobbyRetentionHours: 24,
+      gameRetentionDays: 30,
+      maxGamesPerRoom: 20,
+      batchSize: 100,
+    });
+    expect(result.deletedRooms).toBe(1);
+    for (const entry of [reset]) {
+      expect(await store.getRoomById(entry.room.roomId)).toBeNull();
+      expect(await store.getGame(entry.game.gameId)).toBeNull();
+      await expect(sessions.resumeSession(entry.host.sessionToken)).rejects.toThrow("UNAUTHORIZED");
+    }
+    expect((await store.getGameSnapshot(active.game.gameId))?.lifecycleStatus).toBe("running");
+    expect((await store.getGameSnapshot(paused.game.gameId))?.lifecycleStatus).toBe("paused");
+    expect((await store.getGameSnapshot(connected.game.gameId))?.lifecycleStatus).toBe("aborted");
   });
 
   test("prunes stale unstarted rooms and caps completed history without touching recent rooms", async () => {

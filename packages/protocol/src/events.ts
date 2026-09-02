@@ -31,6 +31,7 @@ export interface ClientToServerEvents {
 export interface ServerToClientEvents {
   "session:projection"(projection: SessionProjection): void;
   "session:replaced"(): void;
+  "session:ended"(): void;
   "game:projection"(projection: PlayerProjectionDto): void;
   "chat:message"(message: ChatMessageDto): void;
   "connection:state"(state: { readonly connected: boolean; readonly code?: ErrorCode }): void;

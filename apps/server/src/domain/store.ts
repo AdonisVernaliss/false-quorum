@@ -36,13 +36,16 @@ export interface ChatMessageRecord {
   readonly createdAt: string;
 }
 
-export interface GameRecord {
+export interface GameSnapshot {
   readonly gameId: string;
   readonly roomId: string;
   readonly lifecycleStatus: "running" | "paused" | "completed" | "aborted";
   readonly pauseRemainingMs: number | null;
-  readonly initialState: MafiaGameState;
   readonly state: MafiaGameState;
+}
+
+export interface GameRecord extends GameSnapshot {
+  readonly initialState: MafiaGameState;
   readonly events: readonly SequencedEvent<MafiaEvent>[];
 }
 
@@ -64,6 +67,7 @@ export interface FalseQuorumStore {
   createRoom(room: RoomRecord): Promise<void>;
   getRoomById(roomId: string): Promise<RoomRecord | null>;
   getRoomByCode(code: string): Promise<RoomRecord | null>;
+  touchRooms(roomIds: readonly string[], now?: Date): Promise<void>;
   saveRoom(room: RoomRecord): Promise<void>;
   mutateRoom(roomId: string, mutate: (room: RoomRecord) => RoomRecord): Promise<RoomRecord>;
   activateRoom(
@@ -74,15 +78,16 @@ export interface FalseQuorumStore {
   getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null>;
   createGame(game: GameRecord): Promise<void>;
   getGame(gameId: string): Promise<GameRecord | null>;
+  getGameSnapshot(gameId: string): Promise<GameSnapshot | null>;
   updateGameLifecycle(
     gameId: string,
-    update: (game: GameRecord) => Pick<GameRecord, "lifecycleStatus" | "pauseRemainingMs">,
-  ): Promise<GameRecord>;
+    update: (game: GameSnapshot) => Pick<GameSnapshot, "lifecycleStatus" | "pauseRemainingMs">,
+  ): Promise<GameSnapshot>;
   saveChatMessage(message: ChatMessageRecord): Promise<boolean>;
   listChatMessages(gameId: string): Promise<readonly ChatMessageRecord[]>;
   processGameCommand(
     gameId: string,
     commandId: string,
-    mutate: (game: GameRecord) => GameCommandMutation,
+    mutate: (game: GameSnapshot) => GameCommandMutation,
   ): Promise<StoredCommandResult>;
 }

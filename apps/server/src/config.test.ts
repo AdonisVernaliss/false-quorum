@@ -33,4 +33,14 @@ describe("server configuration", () => {
     ).toMatchObject({ databasePoolMax: 32, cleanupBatchSize: 500 });
     expect(() => loadConfig({ ...requiredEnvironment, DB_POOL_MAX: "1000" })).toThrow();
   });
+
+  test("accepts explicit trusted proxies but rejects trusting the entire internet", () => {
+    expect(
+      loadConfig({ ...requiredEnvironment, TRUSTED_PROXIES: "loopback,192.0.2.10/32" })
+        .trustedProxies,
+    ).toEqual(["loopback", "192.0.2.10/32"]);
+    for (const value of ["true", "*", "0.0.0.0/0", "::/0"]) {
+      expect(() => loadConfig({ ...requiredEnvironment, TRUSTED_PROXIES: value })).toThrow();
+    }
+  });
 });

@@ -30,6 +30,13 @@ export function createMemoryStore(): MemoryStore {
   const commands = new Map<string, StoredCommandResult>();
   const chatMessages = new Map<string, ChatMessageRecord>();
 
+  const pruneSessions = (room: RoomRecord): void => {
+    const members = new Set(room.members.map((member) => member.playerId));
+    for (const [digest, session] of sessions) {
+      if (session.roomId === room.roomId && !members.has(session.playerId)) sessions.delete(digest);
+    }
+  };
+
   return {
     createRoom(room) {
       if (rooms.has(room.roomId) || roomIdsByCode.has(room.code)) {
@@ -52,7 +59,11 @@ export function createMemoryStore(): MemoryStore {
     saveRoom(room) {
       if (!rooms.has(room.roomId)) return Promise.reject(new Error("ROOM_NOT_FOUND"));
       rooms.set(room.roomId, clone(room));
+      pruneSessions(room);
       roomIdsByCode.set(room.code, room.roomId);
+      return Promise.resolve();
+    },
+    touchRooms() {
       return Promise.resolve();
     },
     mutateRoom(roomId, mutate) {
@@ -61,6 +72,7 @@ export function createMemoryStore(): MemoryStore {
       try {
         const updated = mutate(clone(current));
         rooms.set(roomId, clone(updated));
+        pruneSessions(updated);
         roomIdsByCode.set(updated.code, roomId);
         return Promise.resolve(clone(updated));
       } catch (error) {
@@ -84,6 +96,11 @@ export function createMemoryStore(): MemoryStore {
       }
     },
     saveSession(session) {
+      if (
+        !rooms.get(session.roomId)?.members.some((member) => member.playerId === session.playerId)
+      ) {
+        return Promise.reject(new Error("UNAUTHORIZED"));
+      }
       sessions.set(session.tokenDigest, clone(session));
       return Promise.resolve();
     },
@@ -99,6 +116,19 @@ export function createMemoryStore(): MemoryStore {
     getGame(gameId) {
       const game = games.get(gameId);
       return Promise.resolve(game === undefined ? null : clone(game));
+    },
+    getGameSnapshot(gameId) {
+      const game = games.get(gameId);
+      if (game === undefined) return Promise.resolve(null);
+      return Promise.resolve(
+        clone({
+          gameId: game.gameId,
+          roomId: game.roomId,
+          lifecycleStatus: game.lifecycleStatus,
+          pauseRemainingMs: game.pauseRemainingMs,
+          state: game.state,
+        }),
+      );
     },
     updateGameLifecycle(gameId, update) {
       const current = games.get(gameId);

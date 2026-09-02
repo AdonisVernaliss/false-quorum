@@ -175,7 +175,7 @@ describe("room and session services", () => {
   });
 
   test("finishes a running game early and resets the same room for a new game", async () => {
-    const { rooms, store, host, members } = await createFullHumanRoom();
+    const { rooms, sessions, store, host, members } = await createFullHumanRoom();
     const started = await rooms.startGame(host.sessionToken);
     const controls = rooms as ControllableRooms;
 
@@ -191,19 +191,55 @@ describe("room and session services", () => {
       status: "lobby",
       gameId: null,
     });
-    expect(reset.members.filter((member) => member.controller === "human")).toHaveLength(6);
-    expect(reset.members.every((member) => !member.ready)).toBe(true);
+    expect(reset.members).toEqual([{ ...host.player, ready: false }]);
+    expect(store.snapshot().sessions).toHaveLength(1);
+    for (const member of members.slice(1)) {
+      await expect(sessions.resumeSession(member.sessionToken)).rejects.toThrow("UNAUTHORIZED");
+    }
     expect(store.snapshot().games).toHaveLength(1);
     expect(store.snapshot().games[0]).toMatchObject({ lifecycleStatus: "aborted" });
 
-    for (const member of members) await rooms.setReady(member.sessionToken, true);
+    await rooms.fillEmptySeats(host.sessionToken);
+    await rooms.setReady(host.sessionToken, true);
     const restarted = await rooms.startGame(host.sessionToken);
     expect(restarted.game.gameId).not.toBe(started.game.gameId);
     expect(store.snapshot().games).toHaveLength(2);
   });
+
+  test("clears an existing lobby without carrying over previous guest or automated seats", async () => {
+    const { rooms, sessions, host, members } = await createFullHumanRoom();
+    const guest = members[1];
+    if (guest === undefined) throw new Error("Missing guest");
+    await expect(rooms.resetForNewGame(guest.sessionToken)).rejects.toThrow("HOST_REQUIRED");
+    const reset = await rooms.resetForNewGame(host.sessionToken);
+    expect(reset.members).toEqual([{ ...host.player, ready: false }]);
+    await expect(sessions.resumeSession(guest.sessionToken)).rejects.toThrow("UNAUTHORIZED");
+    const rejoined = await rooms.joinRoom({ roomCode: reset.code, displayName: "Returning guest" });
+    expect(rejoined.player.playerId).not.toBe(guest.player.playerId);
+    expect(rejoined.player.seat).toBe(1);
+    expect(rejoined.room.members).toHaveLength(2);
+  });
 });
 
 describe("game command service", () => {
+  test("rejects an old socket identity after the host releases its seat", async () => {
+    const { commands, rooms, host, members, store } = await createFullHumanRoom();
+    const started = await rooms.startGame(host.sessionToken);
+    const guest = members[1];
+    if (guest === undefined) throw new Error("Missing guest");
+    await rooms.finishGame(host.sessionToken);
+    await rooms.resetForNewGame(host.sessionToken);
+    await expect(
+      commands.applyPlayerCommand(guest.player.playerId, host.room.roomId, {
+        commandId: "stale-controller",
+        gameId: started.game.gameId,
+        expectedRevision: 0,
+        command: { type: "ACKNOWLEDGE_ROLE" },
+      }),
+    ).rejects.toThrow("UNAUTHORIZED");
+    expect(store.snapshot().commands).toHaveLength(0);
+  });
+
   test("rejects commands while paused and accepts them after the host resumes", async () => {
     const { commands, rooms, host } = await createFullHumanRoom();
     const started = await rooms.startGame(host.sessionToken);

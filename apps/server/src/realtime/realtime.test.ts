@@ -5,7 +5,7 @@ import type {
   ServerToClientEvents,
   SessionProjection,
 } from "@false-quorum/protocol";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { io as createClient, type Socket as ClientSocket } from "socket.io-client";
 import { z } from "zod";
 
@@ -22,6 +22,16 @@ const openServers: ReturnType<typeof createServer>[] = [];
 const openRuntimes: FalseQuorumSocketRuntime[] = [];
 type TestClient = ClientSocket<ServerToClientEvents, ClientToServerEvents>;
 const openClients: TestClient[] = [];
+
+function deferred() {
+  let resolve: () => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<void>((accept, fail) => {
+    resolve = accept;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
 
 afterEach(async () => {
   for (const client of openClients.splice(0)) client.disconnect();
@@ -77,6 +87,37 @@ async function connectClient(
 }
 
 describe("secure HTTP application", () => {
+  test.each([
+    { proxies: [], expected: 429 },
+    { proxies: ["loopback"], expected: 201 },
+  ])(
+    "separates client rate limits only behind explicitly trusted proxies: $proxies",
+    async ({ proxies, expected }) => {
+      const store = createMemoryStore();
+      const sessions = new SessionService(store);
+      const rooms = new RoomService(store, sessions);
+      const origin = "https://game.example";
+      const baseUrl = await listen(
+        createApp({ allowedOrigins: [origin], trustedProxies: proxies, rooms, sessions, store }),
+      );
+      const create = (address: string) =>
+        fetch(`${baseUrl}/api/rooms`, {
+          method: "POST",
+          headers: { origin, "content-type": "application/json", "x-forwarded-for": address },
+          body: JSON.stringify({
+            protocolVersion: 2,
+            displayName: "Host",
+            mode: "classic",
+            seatCount: 6,
+          }),
+        });
+      for (let attempt = 0; attempt < 20; attempt += 1)
+        expect((await create(`198.51.100.${attempt + 1}, 203.0.113.10`)).status).toBe(201);
+      expect((await create("198.51.100.100, 203.0.113.10")).status).toBe(429);
+      expect((await create("203.0.113.11")).status).toBe(expected);
+    },
+  );
+
   test("creates a room with strict security headers and a host-only session cookie", async () => {
     const store = createMemoryStore();
     const sessions = new SessionService(store);
@@ -223,6 +264,35 @@ describe("secure HTTP application", () => {
 });
 
 describe("TimerScheduler", () => {
+  test.each([false, true])(
+    "contains timer failures and respects cancellation: %s",
+    async (cancel) => {
+      const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const callbacks: (() => void)[] = [];
+      const failure = deferred();
+      const onExpire = vi.fn().mockReturnValueOnce(failure.promise).mockResolvedValue(undefined);
+      const scheduler = new TimerScheduler({
+        setTimer(callback) {
+          callbacks.push(callback);
+          return callbacks.length;
+        },
+        clearTimer() {},
+        onExpire,
+      });
+      scheduler.schedule("game-1", "night", 4);
+      callbacks[0]?.();
+      if (cancel) scheduler.cancelAll();
+      failure.reject(new Error("Temporary failure"));
+      await vi.waitFor(() => expect(warning).toHaveBeenCalledOnce());
+      expect(callbacks).toHaveLength(cancel ? 1 : 2);
+      if (!cancel) {
+        callbacks[1]?.();
+        await vi.waitFor(() => expect(onExpire).toHaveBeenCalledTimes(2));
+      }
+      warning.mockRestore();
+    },
+  );
+
   test("keeps one authoritative deadline and ignores a superseded callback", async () => {
     const callbacks: (() => void)[] = [];
     const cleared: unknown[] = [];
@@ -281,6 +351,106 @@ describe("TimerScheduler", () => {
 });
 
 describe("authenticated Socket.IO", () => {
+  async function lobbyRuntime() {
+    const store = createMemoryStore();
+    const sessions = new SessionService(store);
+    const rooms = new RoomService(store, sessions);
+    const host = await rooms.createRoom({ displayName: "Host", mode: "classic", seatCount: 6 });
+    const server = createServer();
+    const commands = new GameCommandService(store, new GameQueue());
+    const runtime = createSocketServer(server, {
+      allowedOrigins: ["https://game.example"],
+      store,
+      sessions,
+      commands,
+    });
+    openRuntimes.push(runtime);
+    openServers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing test address");
+    return {
+      store,
+      sessions,
+      rooms,
+      host,
+      runtime,
+      commands,
+      baseUrl: `http://127.0.0.1:${address.port}`,
+    };
+  }
+
+  test("cancels a pending bot turn when the host finishes and releases its seat", async () => {
+    const { rooms, host, runtime, commands } = await lobbyRuntime();
+    await rooms.fillEmptySeats(host.sessionToken);
+    await rooms.setReady(host.sessionToken, true);
+    const { game } = await rooms.startGame(host.sessionToken);
+    const apply = commands.applyPlayerCommand.bind(commands);
+    vi.spyOn(commands, "applyPlayerCommand").mockImplementationOnce(async (...args) => {
+      await rooms.finishGame(host.sessionToken, (gameId) => runtime.cancelGame(gameId));
+      await rooms.resetForNewGame(host.sessionToken);
+      return apply(...args);
+    });
+    await expect(runtime.activateGame(game.gameId)).resolves.toBeUndefined();
+    expect(runtime.timers.getDeadline(game.gameId)).toBeNull();
+  });
+
+  test("keeps room broadcasts ordered when an older roster read is delayed", async () => {
+    const { store, rooms, host, runtime, baseUrl } = await lobbyRuntime();
+    await rooms.joinRoom({ roomCode: host.room.code, displayName: "Guest" });
+    const { client } = await connectClient(baseUrl, host.sessionToken);
+    const counts: number[] = [];
+    client.on("session:projection", (session) => counts.push(session.room.members.length));
+    const readRoom = store.getRoomById.bind(store);
+    const entered = deferred();
+    const release = deferred();
+    vi.spyOn(store, "getRoomById").mockImplementationOnce(async (roomId) => {
+      const snapshot = await readRoom(roomId);
+      entered.resolve();
+      await release.promise;
+      return snapshot;
+    });
+    const older = runtime.broadcastRoom(host.room.roomId);
+    await entered.promise;
+    await rooms.resetForNewGame(host.sessionToken);
+    const newer = runtime.broadcastRoom(host.room.roomId);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    release.resolve();
+    await Promise.all([older, newer]);
+    await vi.waitFor(() => expect(counts).toHaveLength(2));
+    expect(counts).toEqual([2, 1]);
+  });
+
+  test.each(["getRoomById", "getSessionByDigest"] as const)(
+    "recovers a transient %s failure without releasing a valid seat",
+    async (method) => {
+      const { store, sessions, host, baseUrl } = await lobbyRuntime();
+      vi.spyOn(store, method).mockRejectedValueOnce(new Error("Temporary database failure"));
+      const client = createClient(baseUrl, {
+        autoConnect: false,
+        forceNew: true,
+        transports: ["websocket"],
+        reconnectionDelay: 10,
+        reconnectionDelayMax: 10,
+        extraHeaders: {
+          Cookie: `__Host-fq-session=${host.sessionToken}`,
+          Origin: "https://game.example",
+        },
+      }) as TestClient;
+      openClients.push(client);
+      const ended = vi.fn();
+      const projections: SessionProjection[] = [];
+      client.on("session:ended", ended);
+      client.on("session:projection", (projection) => projections.push(projection));
+      client.connect();
+      await vi.waitFor(() => expect(projections).toHaveLength(1));
+      expect(ended).not.toHaveBeenCalled();
+      expect(await sessions.resumeSession(host.sessionToken)).toMatchObject({
+        playerId: host.player.playerId,
+      });
+    },
+  );
+
   test("synchronizes pause, resume, early finish, and a new game across the room", async () => {
     const origin = "https://game.example";
     const store = createMemoryStore();
@@ -366,8 +536,12 @@ describe("authenticated Socket.IO", () => {
       allowedCommands: [],
     });
 
+    const guestReset = new Promise<string>((resolve) => {
+      guestClient.client.once("session:ended", () => resolve("ended"));
+      guestClient.client.once("session:projection", () => resolve("projection"));
+    });
     const resetProjection = new Promise<SessionProjection>((resolve) => {
-      guestClient.client.once("session:projection", resolve);
+      hostClient.client.once("session:projection", resolve);
     });
     expect((await control("new-game")).status).toBe(200);
     await expect(resetProjection).resolves.toMatchObject({
@@ -375,6 +549,12 @@ describe("authenticated Socket.IO", () => {
       game: null,
       messages: [],
     });
+    await expect(guestReset).resolves.toBe("ended");
+    expect((await resetProjection).room.members).toHaveLength(1);
+    const staleSession = await fetch(`${baseUrl}/api/session`, {
+      headers: { cookie: `__Host-fq-session=${guest.sessionToken}` },
+    });
+    expect(staleSession.status).toBe(401);
   });
 
   test("connects two independent HTTP development sessions to the same lobby", async () => {
@@ -389,6 +569,8 @@ describe("authenticated Socket.IO", () => {
       sessions,
       store,
       sessionCookie: { name: "fq-session", secure: false },
+      onRoomChanged: (roomId) => runtime.broadcastRoom(roomId),
+      onGameStarted: (gameId) => runtime.activateGame(gameId),
     });
     const server = createServer(app);
     const runtime = createSocketServer(server, {
@@ -444,6 +626,41 @@ describe("authenticated Socket.IO", () => {
     expect(guest.projection.game).toBeNull();
     expect(host.projection.playerId).not.toBe(guest.projection.playerId);
     expect(store.snapshot().rooms[0]?.members).toHaveLength(2);
+    const roomUpdate = new Promise<SessionProjection>((resolve) => {
+      host.client.once("session:projection", resolve);
+    });
+    const response = await fetch(`${baseUrl}/api/rooms/${createBody.room.code}/ready`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin, cookie: `fq-session=${guestToken}` },
+      body: JSON.stringify({ protocolVersion: 2, ready: true }),
+    });
+    expect(response.status).toBe(200);
+    const updatedRoom = await Promise.race([
+      roomUpdate,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 300)),
+    ]);
+    expect(
+      updatedRoom?.room.members.find((member) => member.playerId === guest.projection.playerId),
+    ).toMatchObject({ ready: true });
+    const hostAction = (action: string, extra = {}) =>
+      fetch(`${baseUrl}/api/rooms/${createBody.room.code}/${action}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, cookie: `fq-session=${hostToken}` },
+        body: JSON.stringify({ protocolVersion: 2, ...extra }),
+      });
+    expect((await hostAction("fill")).status).toBe(200);
+    expect((await hostAction("ready", { ready: true })).status).toBe(200);
+    const startedSession = new Promise<SessionProjection | null>((resolve) => {
+      guest.client.on("session:projection", (session) => {
+        if (session.room.status === "active") resolve(session);
+      });
+      setTimeout(() => resolve(null), 500);
+    });
+    expect((await hostAction("start")).status).toBe(200);
+    await expect(startedSession).resolves.toMatchObject({
+      room: { status: "active" },
+      game: { controlStatus: "running" },
+    });
   });
 
   test("replaces an old controller, reconnects the same seat, and deduplicates commands", async () => {

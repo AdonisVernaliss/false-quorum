@@ -52,6 +52,7 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
   const webDirectory = fileURLToPath(new URL("../../web/dist/", import.meta.url));
   const app = createApp({
     allowedOrigins: config.allowedOrigins,
+    trustedProxies: config.trustedProxies,
     rooms,
     sessions,
     store,
@@ -78,7 +79,7 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
       runtimeReference.current?.cancelGame(gameId);
     },
     async onGameChanged(gameId) {
-      await runtimeReference.current?.broadcastGame(gameId);
+      await runtimeReference.current?.activateGame(gameId);
     },
     async onRoomChanged(roomId) {
       await runtimeReference.current?.broadcastRoom(roomId);
@@ -93,11 +94,21 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     sessionCookieName: sessionCookie.name,
   });
   runtimeReference.current = runtime;
+  const reportMaintenanceFailure = (): void => {
+    console.warn("Database maintenance failed; the next scheduled attempt will retry.");
+  };
+  const touchConnectedRooms = (): Promise<void> => store.touchRooms(runtime.connectedRoomIds());
+  const activityTimer = setInterval(
+    () => void touchConnectedRooms().catch(reportMaintenanceFailure),
+    60_000,
+  );
+  activityTimer.unref();
   let cleanupRunning = false;
   const runCleanup = async (): Promise<void> => {
     if (cleanupRunning) return;
     cleanupRunning = true;
     try {
+      await touchConnectedRooms();
       await cleanupExpiredData(pool, {
         lobbyRetentionHours: config.lobbyRetentionHours,
         gameRetentionDays: config.gameRetentionDays,
@@ -109,11 +120,11 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     }
   };
   const cleanupTimer = setInterval(
-    () => void runCleanup().catch(() => undefined),
+    () => void runCleanup().catch(reportMaintenanceFailure),
     config.cleanupIntervalMinutes * 60_000,
   );
   cleanupTimer.unref();
-  void runCleanup().catch(() => undefined);
+  void runCleanup().catch(reportMaintenanceFailure);
 
   await new Promise<void>((resolve, reject) => {
     httpServer.once("error", reject);
@@ -128,6 +139,7 @@ export async function startServer(config: ServerConfig = loadConfig()): Promise<
     runtime,
     async close() {
       clearInterval(cleanupTimer);
+      clearInterval(activityTimer);
       await runtime.close();
       await pool.end();
     },

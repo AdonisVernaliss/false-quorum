@@ -27,6 +27,7 @@ interface ScheduledTimer {
 
 export class TimerScheduler {
   private readonly timers = new Map<string, ScheduledTimer>();
+  private readonly expiring = new Map<string, symbol>();
   private readonly now: () => number;
   private readonly setTimer: (callback: () => void, delay: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
@@ -49,7 +50,10 @@ export class TimerScheduler {
 
   pause(gameId: string): number | null {
     const current = this.timers.get(gameId);
-    if (current === undefined) return null;
+    if (current === undefined) {
+      this.cancel(gameId);
+      return null;
+    }
     const remainingMs = Math.max(0, new Date(current.deadline).getTime() - this.now());
     this.cancel(gameId);
     return remainingMs;
@@ -70,6 +74,7 @@ export class TimerScheduler {
     phase: MafiaPhaseId,
     revision: number,
     delay: number | null,
+    retryAttempt = 0,
   ): string | null {
     this.cancel(gameId);
     if (phase === "ended" || delay === null) return null;
@@ -79,7 +84,24 @@ export class TimerScheduler {
       const current = this.timers.get(gameId);
       if (current?.generation !== generation) return;
       this.timers.delete(gameId);
-      void this.dependencies.onExpire({ gameId, revision: current.revision });
+      this.expiring.set(gameId, generation);
+      void Promise.resolve()
+        .then(() => this.dependencies.onExpire({ gameId, revision: current.revision }))
+        .catch(() => {
+          console.warn("Phase timer failed; an active timer will retry automatically.");
+          if (this.expiring.get(gameId) === generation) {
+            this.scheduleFor(
+              gameId,
+              phase,
+              current.revision,
+              Math.min(30_000, 1_000 * 2 ** retryAttempt),
+              retryAttempt + 1,
+            );
+          }
+        })
+        .finally(() => {
+          if (this.expiring.get(gameId) === generation) this.expiring.delete(gameId);
+        });
     }, delay);
     this.timers.set(gameId, { generation, handle, deadline, durationMs: delay, revision });
     return deadline;
@@ -100,6 +122,7 @@ export class TimerScheduler {
   }
 
   cancel(gameId: string): void {
+    this.expiring.delete(gameId);
     const current = this.timers.get(gameId);
     if (current === undefined) return;
     this.clearTimer(current.handle);
@@ -107,6 +130,7 @@ export class TimerScheduler {
   }
 
   cancelAll(): void {
+    this.expiring.clear();
     for (const gameId of this.timers.keys()) this.cancel(gameId);
   }
 }

@@ -6,6 +6,7 @@ import type {
   FalseQuorumStore,
   GameCommandMutation,
   GameRecord,
+  GameSnapshot,
   RoomMemberRecord,
   RoomRecord,
   SessionRecord,
@@ -31,13 +32,16 @@ interface MemberRow extends QueryResultRow {
   readonly controller: RoomMemberRecord["controller"];
 }
 
-interface GameRow extends QueryResultRow {
+interface SnapshotRow extends QueryResultRow {
   readonly game_id: string;
   readonly room_id: string;
   readonly lifecycle_status: GameRecord["lifecycleStatus"];
   readonly pause_remaining_ms: number | null;
-  readonly initial_snapshot: unknown;
   readonly current_snapshot: unknown;
+}
+
+interface GameRow extends SnapshotRow {
+  readonly initial_snapshot: unknown;
 }
 
 interface CommandRow extends QueryResultRow {
@@ -64,6 +68,14 @@ async function writeMemberships(client: PoolClient, room: RoomRecord): Promise<v
       ],
     );
   }
+  await client.query(
+    `DELETE FROM guest_sessions AS session
+     WHERE session.room_id = $1 AND NOT EXISTS (
+       SELECT 1 FROM room_memberships AS member
+       WHERE member.room_id = session.room_id AND member.player_id = session.player_id
+     )`,
+    [room.roomId],
+  );
 }
 
 function toStoredCommand(row: CommandRow, duplicate: boolean): StoredCommandResult {
@@ -114,6 +126,15 @@ export class PostgresStore implements FalseQuorumStore {
 
   async getRoomByCode(code: string): Promise<RoomRecord | null> {
     return this.readRoom("code", code);
+  }
+
+  async touchRooms(roomIds: readonly string[], now = new Date()): Promise<void> {
+    for (let offset = 0; offset < roomIds.length; offset += 1_000) {
+      await this.pool.query("UPDATE rooms SET updated_at = $2 WHERE room_id = ANY($1::uuid[])", [
+        roomIds.slice(offset, offset + 1_000),
+        now,
+      ]);
+    }
   }
 
   async saveRoom(room: RoomRecord): Promise<void> {
@@ -280,11 +301,26 @@ export class PostgresStore implements FalseQuorumStore {
   }
 
   async saveSession(session: SessionRecord): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO guest_sessions (token_digest, player_id, room_id, created_at)
-       VALUES ($1, $2, $3, $4)`,
-      [session.tokenDigest, session.playerId, session.roomId, session.createdAt],
-    );
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT room_id FROM rooms WHERE room_id = $1 FOR UPDATE", [
+        session.roomId,
+      ]);
+      const inserted = await client.query(
+        `INSERT INTO guest_sessions (token_digest, player_id, room_id, created_at)
+         SELECT $1, $2, $3, $4 FROM room_memberships
+         WHERE room_id = $3 AND player_id = $2`,
+        [session.tokenDigest, session.playerId, session.roomId, session.createdAt],
+      );
+      if (inserted.rowCount !== 1) throw new Error("UNAUTHORIZED");
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async getSessionByDigest(tokenDigest: string): Promise<SessionRecord | null> {
@@ -296,8 +332,10 @@ export class PostgresStore implements FalseQuorumStore {
         readonly created_at: Date;
       }
     >(
-      `SELECT token_digest, player_id, room_id, created_at
-       FROM guest_sessions WHERE token_digest = $1 AND revoked_at IS NULL`,
+      `SELECT session.token_digest, session.player_id, session.room_id, session.created_at
+       FROM guest_sessions AS session
+       JOIN room_memberships AS member USING (room_id, player_id)
+       WHERE session.token_digest = $1 AND session.revoked_at IS NULL`,
       [tokenDigest],
     );
     const row = result.rows[0];
@@ -355,32 +393,45 @@ export class PostgresStore implements FalseQuorumStore {
     };
   }
 
+  async getGameSnapshot(gameId: string): Promise<GameSnapshot | null> {
+    const result = await this.pool.query<SnapshotRow>(
+      `SELECT game_id, room_id, lifecycle_status, pause_remaining_ms, current_snapshot
+       FROM games WHERE game_id = $1`,
+      [gameId],
+    );
+    const row = result.rows[0];
+    return row === undefined
+      ? null
+      : {
+          gameId: row.game_id,
+          roomId: row.room_id,
+          lifecycleStatus: row.lifecycle_status,
+          pauseRemainingMs: row.pause_remaining_ms,
+          state: restoreMafiaState(row.current_snapshot),
+        };
+  }
+
   async updateGameLifecycle(
     gameId: string,
-    update: (game: GameRecord) => Pick<GameRecord, "lifecycleStatus" | "pauseRemainingMs">,
-  ): Promise<GameRecord> {
+    update: (game: GameSnapshot) => Pick<GameSnapshot, "lifecycleStatus" | "pauseRemainingMs">,
+  ): Promise<GameSnapshot> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const gameResult = await client.query<GameRow>(
+      const gameResult = await client.query<SnapshotRow>(
         `SELECT game_id, room_id, lifecycle_status, pause_remaining_ms,
-                initial_snapshot, current_snapshot
+                current_snapshot
          FROM games WHERE game_id = $1 FOR UPDATE`,
         [gameId],
       );
       const row = gameResult.rows[0];
       if (row === undefined) throw new Error("GAME_NOT_FOUND");
-      const eventResult = await client.query<
-        QueryResultRow & { readonly event: GameRecord["events"][number] }
-      >("SELECT event FROM game_events WHERE game_id = $1 ORDER BY sequence", [gameId]);
-      const current: GameRecord = {
+      const current: GameSnapshot = {
         gameId: row.game_id,
         roomId: row.room_id,
         lifecycleStatus: row.lifecycle_status,
         pauseRemainingMs: row.pause_remaining_ms,
-        initialState: restoreMafiaState(row.initial_snapshot),
         state: restoreMafiaState(row.current_snapshot),
-        events: restoreMafiaEvents(eventResult.rows.map((eventRow) => eventRow.event)),
       };
       const lifecycle = update(current);
       await client.query(
@@ -437,14 +488,14 @@ export class PostgresStore implements FalseQuorumStore {
   async processGameCommand(
     gameId: string,
     commandId: string,
-    mutate: (game: GameRecord) => GameCommandMutation,
+    mutate: (game: GameSnapshot) => GameCommandMutation,
   ): Promise<StoredCommandResult> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const gameResult = await client.query<GameRow>(
+      const gameResult = await client.query<SnapshotRow>(
         `SELECT game_id, room_id, lifecycle_status, pause_remaining_ms,
-                initial_snapshot, current_snapshot
+                current_snapshot
          FROM games WHERE game_id = $1 FOR UPDATE`,
         [gameId],
       );
@@ -462,17 +513,12 @@ export class PostgresStore implements FalseQuorumStore {
         return toStoredCommand(existing, true);
       }
 
-      const eventResult = await client.query<
-        QueryResultRow & { readonly event: GameRecord["events"][number] }
-      >("SELECT event FROM game_events WHERE game_id = $1 ORDER BY sequence", [gameId]);
-      const current: GameRecord = {
+      const current: GameSnapshot = {
         gameId: gameRow.game_id,
         roomId: gameRow.room_id,
         lifecycleStatus: gameRow.lifecycle_status,
         pauseRemainingMs: gameRow.pause_remaining_ms,
-        initialState: restoreMafiaState(gameRow.initial_snapshot),
         state: restoreMafiaState(gameRow.current_snapshot),
-        events: restoreMafiaEvents(eventResult.rows.map((row) => row.event)),
       };
       const mutation = mutate(current);
 

@@ -8,7 +8,7 @@ import {
 import express, { type Express, type Request } from "express";
 import { resolve } from "node:path";
 
-import type { FalseQuorumStore, GameRecord, RoomRecord } from "../domain/store.js";
+import type { FalseQuorumStore, GameSnapshot, RoomRecord } from "../domain/store.js";
 import type { RoomService } from "../services/room-service.js";
 import type { SessionService } from "../services/session-service.js";
 import {
@@ -24,12 +24,13 @@ import {
 
 export interface CreateAppDependencies {
   readonly allowedOrigins: readonly string[];
+  readonly trustedProxies?: readonly string[];
   readonly rooms: RoomService;
   readonly sessions: SessionService;
   readonly store: FalseQuorumStore;
   readonly onGameStarted?: (gameId: string) => Promise<void>;
   readonly pauseGameTimer?: (gameId: string) => number | null;
-  readonly resumeGameTimer?: (game: GameRecord, remainingMs: number | null) => void;
+  readonly resumeGameTimer?: (game: GameSnapshot, remainingMs: number | null) => void;
   readonly cancelGameTimer?: (gameId: string) => void;
   readonly onGameChanged?: (gameId: string) => Promise<void>;
   readonly onRoomChanged?: (roomId: string) => Promise<void>;
@@ -73,6 +74,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
   const app = express();
   const sessionCookie = dependencies.sessionCookie ?? SECURE_SESSION_COOKIE;
   app.disable("x-powered-by");
+  app.set("trust proxy", [...(dependencies.trustedProxies ?? [])]);
   app.use(securityHeaders());
   app.use(exactOrigin(dependencies.allowedOrigins));
   app.use(express.json({ limit: "16kb", strict: true }));
@@ -111,6 +113,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
           },
     );
     setSessionCookie(response, access.sessionToken, sessionCookie);
+    await dependencies.onRoomChanged?.(access.room.roomId);
     response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(access.room) });
   });
 
@@ -118,6 +121,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
     const input = roomReadySchema.parse(request.body);
     const token = await requireRoomToken(request, sessionCookie.name, dependencies);
     const updated = await dependencies.rooms.setReady(token, input.ready);
+    await dependencies.onRoomChanged?.(updated.roomId);
     response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(updated) });
   });
 
@@ -125,6 +129,7 @@ export function createApp(dependencies: CreateAppDependencies): Express {
     roomStartSchema.parse(request.body);
     const token = await requireRoomToken(request, sessionCookie.name, dependencies);
     const updated = await dependencies.rooms.fillEmptySeats(token);
+    await dependencies.onRoomChanged?.(updated.roomId);
     response.json({ protocolVersion: PROTOCOL_VERSION, room: publicRoom(updated) });
   });
 

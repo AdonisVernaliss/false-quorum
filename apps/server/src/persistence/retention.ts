@@ -40,7 +40,11 @@ export async function cleanupExpiredData(
          WHERE room.status = 'lobby'
            AND room.game_id IS NULL
            AND room.updated_at < $1::timestamptz - ($2 * interval '1 hour')
-           AND NOT EXISTS (SELECT 1 FROM games AS game WHERE game.room_id = room.room_id)
+           AND NOT EXISTS (
+             SELECT 1 FROM games AS game WHERE game.room_id = room.room_id
+             AND (game.lifecycle_status IN ('running', 'paused')
+               OR game.updated_at >= $1::timestamptz - ($4 * interval '1 day'))
+           )
          ORDER BY room.updated_at
          LIMIT $3
          FOR UPDATE OF room SKIP LOCKED
@@ -48,7 +52,7 @@ export async function cleanupExpiredData(
        DELETE FROM rooms AS room
        USING expired
        WHERE room.room_id = expired.room_id`,
-      [now, options.lobbyRetentionHours, options.batchSize],
+      [now, options.lobbyRetentionHours, options.batchSize, options.gameRetentionDays],
     );
 
     const finishedRooms = await client.query(

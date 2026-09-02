@@ -36,6 +36,13 @@ export class GameCommandService {
     roomId: string,
     input: GameCommandInput,
   ): Promise<StoredCommandResult> {
+    const room = await this.store.getRoomById(roomId);
+    if (
+      room?.gameId !== input.gameId ||
+      !room.members.some((member) => member.playerId === playerId)
+    ) {
+      throw new Error("UNAUTHORIZED");
+    }
     return this.applyActorCommand({ kind: "player", playerId }, roomId, input);
   }
 

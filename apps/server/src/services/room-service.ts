@@ -6,6 +6,7 @@ import { createMafiaGame, presetForMode, type MafiaMode } from "@false-quorum/ru
 import type {
   FalseQuorumStore,
   GameRecord,
+  GameSnapshot,
   RoomMemberRecord,
   RoomRecord,
 } from "../domain/store.js";
@@ -203,7 +204,7 @@ export class RoomService {
   async pauseGame(
     token: string,
     pauseTimer: (gameId: string) => number | null = () => null,
-  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameSnapshot }> {
     const context = await this.currentHostGame(token);
     if (context.game.lifecycleStatus !== "running" || context.game.state.status !== "active") {
       throw new Error("GAME_NOT_RUNNING");
@@ -220,8 +221,8 @@ export class RoomService {
 
   async resumeGame(
     token: string,
-    resumeTimer: (game: GameRecord, remainingMs: number | null) => void = () => undefined,
-  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+    resumeTimer: (game: GameSnapshot, remainingMs: number | null) => void = () => undefined,
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameSnapshot }> {
     const context = await this.currentHostGame(token);
     if (context.game.lifecycleStatus !== "paused") throw new Error("GAME_NOT_PAUSED");
     const remainingMs = context.game.pauseRemainingMs;
@@ -236,7 +237,7 @@ export class RoomService {
   async finishGame(
     token: string,
     cancelTimer: (gameId: string) => void = () => undefined,
-  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameSnapshot }> {
     const context = await this.currentHostGame(token);
     if (context.game.lifecycleStatus !== "running" && context.game.lifecycleStatus !== "paused") {
       throw new Error("GAME_NOT_RUNNING");
@@ -252,35 +253,37 @@ export class RoomService {
   }
 
   async resetForNewGame(token: string): Promise<RoomRecord> {
-    const context = await this.currentHostGame(token);
-    if (
-      context.game.lifecycleStatus !== "completed" &&
-      context.game.lifecycleStatus !== "aborted"
-    ) {
-      throw new Error("GAME_NOT_FINISHED");
+    const session = await this.sessions.resumeSession(token);
+    const current = await this.store.getRoomById(session.roomId);
+    if (current === null) throw new Error("ROOM_UNAVAILABLE");
+    if (current.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
+    if (current.gameId !== null) {
+      const game = await this.store.getGameSnapshot(current.gameId);
+      if (game?.lifecycleStatus !== "completed" && game?.lifecycleStatus !== "aborted") {
+        throw new Error("GAME_NOT_FINISHED");
+      }
     }
-    return this.store.mutateRoom(context.room.roomId, (room) => {
-      if (room.gameId !== context.game.gameId) throw new Error("GAME_NOT_FINISHED");
+    return this.store.mutateRoom(current.roomId, (room) => {
+      if (room.gameId !== current.gameId) throw new Error("GAME_NOT_FINISHED");
+      const host = room.members.find((member) => member.playerId === room.hostPlayerId);
+      if (host === undefined) throw new Error("ROOM_UNAVAILABLE");
       return {
         ...room,
         status: "lobby",
         gameId: null,
-        members: room.members.map((member) => ({
-          ...member,
-          ready: member.controller === "bot",
-        })),
+        members: [{ ...host, seat: 0, ready: false }],
       };
     });
   }
 
   private async currentHostGame(
     token: string,
-  ): Promise<{ readonly room: RoomRecord; readonly game: GameRecord }> {
+  ): Promise<{ readonly room: RoomRecord; readonly game: GameSnapshot }> {
     const session = await this.sessions.resumeSession(token);
     const room = await this.store.getRoomById(session.roomId);
     if (room === null || room.gameId === null) throw new Error("ROOM_UNAVAILABLE");
     if (room.hostPlayerId !== session.playerId) throw new Error("HOST_REQUIRED");
-    const game = await this.store.getGame(room.gameId);
+    const game = await this.store.getGameSnapshot(room.gameId);
     if (game === null || game.roomId !== room.roomId) throw new Error("ROOM_UNAVAILABLE");
     return { room, game };
   }
