@@ -22,9 +22,12 @@ The repository is a TypeScript monorepo with five boundaries:
   reconnect, chat, and automated-seat orchestration;
 - `apps/web` renders only the player projection supplied by the server.
 
-PostgreSQL stores rooms, memberships, session-token digests, snapshots, accepted and rejected
-command results, game events, and discussion messages. Each game command runs under a row lock and
-is idempotent by `(game_id, command_id)`.
+PostgreSQL stores rooms, memberships, session-token digests, snapshots, game lifecycle state,
+accepted and rejected command results, game events, and discussion messages. Each game command
+runs under a row lock and is idempotent by `(game_id, command_id)`. Pause remains outside the pure
+ruleset state: the server freezes the authoritative timer, persists the remaining duration, and
+rejects commands until the host resumes. Early finish is recorded without manufacturing a winner
+or revealing hidden roles.
 
 The first deployment uses one application process. This matches the current process-local timer,
 connection, and rate-limit state.

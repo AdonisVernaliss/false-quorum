@@ -15,6 +15,8 @@ multiplayer foundation.
 - Doctor protection of self or another player, without repeating the same target on consecutive
   nights;
 - server-controlled phases and timers, reconnect, public voting records and discussion chat;
+- host-controlled pause, resume, early finish and same-room new games;
+- fresh tables retain only the host, release guest sessions and clear automated seats;
 - deterministic commands and events with persisted snapshots and replay-ready history;
 - projections that reveal each hidden role and private result only to its owner;
 - English, Russian and German mobile-first interface.
@@ -56,6 +58,14 @@ npm run start:local
 Open `http://localhost:3000`. The server applies database migrations automatically and serves the
 web client and WebSocket endpoint from the same port. Use `npm run start:local`; the lower-level
 server workspace command does not load `.env.local` automatically.
+
+Database connections and retention have bounded defaults. Unstarted inactive rooms are removed
+after 24 hours. Completed history is kept for up to 30 days and capped at 20 games per room. The
+values can be adjusted through the documented variables in `.env.example`.
+
+New games keep the room code and rules, not the previous roster. Other players join again, and
+automated seats can be filled again. The host can also clear an existing lobby after confirmation.
+Historical games remain separate from the current table and follow the retention limits.
 
 For access from another device on the same trusted network, set `PUBLIC_APP_URL` to the host
 computer's LAN address, add the same origin to `ALLOWED_ORIGINS`, rebuild and restart. Production
