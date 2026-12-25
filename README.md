@@ -40,7 +40,7 @@ First-time setup:
 
 ```bash
 cd /path/to/false-quorum
-npm install
+npm ci
 createdb false_quorum
 cp .env.local.example .env.local
 npm run build
